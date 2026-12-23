@@ -530,6 +530,19 @@ impl Units {
                 }
             }
 
+            // An enemy got there first this hour: wait at the border,
+            // keeping the progress, and attack it next hour instead of
+            // walking in beside it.
+            let arriving = self.divisions[i].progress + 1 >= province_cost(map, next);
+            let taken = self.divisions.iter().any(|e| {
+                e.pos == next
+                    && e.strength > 0.0
+                    && !e.retreating
+                    && diplomacy.at_war(owner, e.owner)
+            });
+            if arriving && !retreating && taken {
+                continue;
+            }
             let d = &mut self.divisions[i];
             d.progress += 1;
             if d.progress < province_cost(map, next) {
@@ -1071,6 +1084,46 @@ ppp~p
         let a = map.owner_at(HexCoord::new(0, 0)).unwrap();
         let b = map.owner_at(HexCoord::new(4, 0)).unwrap();
         (map, a, b)
+    }
+
+    #[test]
+    fn enemies_arriving_together_do_not_share_a_province() {
+        let map_text = "size 4 1
+country AAA 1 1 1 A
+country BBB 2 2 2 B
+grid
+AAA AAA BBB BBB
+terrain
+pppp
+";
+        let mut map = Map::parse(map_text).unwrap();
+        let a = map.owner_at(HexCoord::new(0, 0)).unwrap();
+        let b = map.owner_at(HexCoord::new(3, 0)).unwrap();
+        let mut diplomacy = Diplomacy::default();
+        diplomacy.declare_war(a, b);
+        let mut units = Units::default();
+        let middle = HexCoord::new(1, 0);
+        let x = units.add(a, HexCoord::new(0, 0));
+        let y = units.add(b, HexCoord::new(2, 0));
+        units.order_move(&map, &diplomacy, x, middle);
+        units.order_move(&map, &diplomacy, y, middle);
+        let mut fought = false;
+        for _ in 0..24 * 10 {
+            units.tick(&mut map, &diplomacy);
+            fought |= units.iter().any(|d| d.org < MAX_ORG / 2.0);
+            // A retreating division may still be leaving as the winner
+            // walks in; that is fine.
+            let here: Vec<CountryId> = units
+                .iter()
+                .filter(|d| d.pos == middle && !d.retreating)
+                .map(|d| d.owner)
+                .collect();
+            assert!(
+                !(here.contains(&a) && here.contains(&b)),
+                "enemies share {middle:?}"
+            );
+        }
+        assert!(fought, "the second to arrive attacks the first");
     }
 
     #[test]
