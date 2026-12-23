@@ -1,10 +1,10 @@
 //! Industry, training new divisions and reinforcing damaged ones.
 //!
-//! Each country's provinces produce industry every hour, spent on:
-//! 1. the training queue, if anything is queued: every `DIVISION_COST`
-//!    points finishes a division, which appears at the capital;
-//! 2. otherwise, refilling lost strength of the country's divisions;
-//! 3. and if none are damaged either, a new division starts training.
+//! Each country's provinces produce industry every hour. A share of it
+//! (set per country, the "reinforce share") refills lost strength of its
+//! divisions; the rest, plus whatever reinforcement didn't need, trains
+//! new divisions without pause. Every `DIVISION_COST` points of training
+//! finishes a division, which appears at the capital.
 
 use std::collections::HashMap;
 
@@ -33,16 +33,14 @@ fn rural_weight(terrain: Terrain) -> f32 {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy)]
-pub struct Queue {
-    /// Divisions waiting to be trained, including the one in progress.
-    pub count: u32,
-    /// Industry put into the division in progress.
-    pub progress: f32,
-}
+/// Reinforce share countries start with.
+pub const DEFAULT_REINFORCE_SHARE: f32 = 0.5;
 
 pub struct Production {
-    queues: HashMap<CountryId, Queue>,
+    /// Industry put into each country's next division.
+    progress: HashMap<CountryId, f32>,
+    /// Share of industry (0..=1) each country spends on reinforcement.
+    reinforce_share: HashMap<CountryId, f32>,
     capitals: HashMap<CountryId, HexCoord>,
     /// Industry per day of each country, indexed like `Map::countries`.
     industry: Vec<f32>,
@@ -55,7 +53,8 @@ impl Production {
             .filter_map(|(id, _)| Some((id, pick_capital(map, id)?)))
             .collect();
         Self {
-            queues: HashMap::new(),
+            progress: HashMap::new(),
+            reinforce_share: HashMap::new(),
             capitals,
             industry: industry_per_day(map),
         }
@@ -65,30 +64,30 @@ impl Production {
         self.industry.get(country.index()).copied().unwrap_or(0.0)
     }
 
-    pub fn queue(&self, country: CountryId) -> Queue {
-        self.queues.get(&country).copied().unwrap_or_default()
+    /// Industry put into the next division so far (out of `DIVISION_COST`).
+    pub fn progress(&self, country: CountryId) -> f32 {
+        self.progress.get(&country).copied().unwrap_or(0.0)
     }
 
-    pub fn enqueue(&mut self, country: CountryId) {
-        self.queues.entry(country).or_default().count += 1;
+    pub fn reinforce_share(&self, country: CountryId) -> f32 {
+        self.reinforce_share
+            .get(&country)
+            .copied()
+            .unwrap_or(DEFAULT_REINFORCE_SHARE)
     }
 
-    /// Removes the last queued division (progress on the current one is
-    /// kept unless it was the only one).
-    pub fn dequeue(&mut self, country: CountryId) {
-        if let Some(q) = self.queues.get_mut(&country) {
-            q.count = q.count.saturating_sub(1);
-            if q.count == 0 {
-                q.progress = 0.0;
-            }
+    pub fn set_reinforce_share(&mut self, country: CountryId, share: f32) {
+        self.reinforce_share.insert(country, share.clamp(0.0, 1.0));
+    }
+
+    /// Hours until the next division is done at the current rate:
+    /// training gets everything if no division needs reinforcing.
+    pub fn hours_to_next(&self, country: CountryId, units: &Units) -> Option<f32> {
+        let mut per_hour = self.industry(country) / 24.0;
+        if units.has_damaged(country) {
+            per_hour *= 1.0 - self.reinforce_share(country);
         }
-    }
-
-    /// Hours until the division in progress is done, if any is queued.
-    pub fn hours_to_next(&self, country: CountryId) -> Option<f32> {
-        let q = self.queue(country);
-        let per_hour = self.industry(country) / 24.0;
-        (q.count > 0 && per_hour > 0.0).then(|| (DIVISION_COST - q.progress) / per_hour)
+        (per_hour > 0.0).then(|| (DIVISION_COST - self.progress(country)) / per_hour)
     }
 
     /// One hour of production for every country.
@@ -99,30 +98,25 @@ impl Production {
             if per_hour <= 0.0 {
                 continue;
             }
-            let q = self.queues.entry(id).or_default();
-            if q.count == 0 {
-                if units.has_damaged(id) {
-                    units.reinforce(id, per_hour / STRENGTH_COST);
-                    continue;
-                }
-                // Army at full strength: put the industry into a new division.
-                q.count = 1;
-            }
-            let country = id;
-            q.progress += per_hour;
-            if q.progress < DIVISION_COST {
-                continue;
-            }
-            let Some(at) = deploy_site(map, self.capitals.get(&country).copied(), country) else {
-                // No land left: nothing can be trained.
-                *q = Queue::default();
-                continue;
+            let budget = per_hour * self.reinforce_share(id);
+            let used = if budget > 0.0 && units.has_damaged(id) {
+                units.reinforce(id, budget / STRENGTH_COST) * STRENGTH_COST
+            } else {
+                0.0
             };
-            units.add(country, at);
-            q.progress -= DIVISION_COST;
-            q.count -= 1;
-            if q.count == 0 {
-                q.progress = 0.0;
+
+            let progress = self.progress.entry(id).or_default();
+            *progress += per_hour - used;
+            if *progress < DIVISION_COST {
+                continue;
+            }
+            match deploy_site(map, self.capitals.get(&id).copied(), id) {
+                Some(at) => {
+                    units.add(id, at);
+                    *progress -= DIVISION_COST;
+                }
+                // No land left: nothing can be trained.
+                None => *progress = 0.0,
             }
         }
     }
@@ -233,13 +227,11 @@ puppp
     }
 
     #[test]
-    fn queued_division_appears_at_capital() {
+    fn training_never_stops_and_deploys_at_capital() {
         let (map, a, _) = setup();
         let mut p = Production::new(&map);
         let mut units = Units::default();
-        p.enqueue(a);
-        p.enqueue(a);
-        let hours = p.hours_to_next(a).unwrap().ceil() as u32;
+        let hours = p.hours_to_next(a, &units).unwrap().ceil() as u32;
         for _ in 0..hours {
             p.tick(&map, &mut units);
         }
@@ -247,56 +239,44 @@ puppp
         assert_eq!(spawned.len(), 1);
         assert_eq!(spawned[0].owner, a);
         assert_eq!(spawned[0].pos, HexCoord::new(1, 0));
-        assert_eq!(p.queue(a).count, 1);
-    }
-
-    #[test]
-    fn idle_industry_starts_a_division() {
-        let (map, a, _) = setup();
-        let mut p = Production::new(&map);
-        let mut units = Units::default();
         p.tick(&map, &mut units);
-        assert_eq!(p.queue(a).count, 1);
-        assert!(p.queue(a).progress > 0.0);
+        assert!(p.progress(a) > 0.0, "next division already started");
     }
 
     #[test]
-    fn idle_industry_reinforces_before_training() {
+    fn share_splits_industry_between_reinforcing_and_training() {
         let (map, a, _) = setup();
         let mut p = Production::new(&map);
         let mut units = Units::default();
         let id = units.add(a, HexCoord::new(0, 0));
-        units.damage_for_test(id, 10.0);
+        units.damage_for_test(id, 50.0);
+        p.set_reinforce_share(a, 0.25);
         p.tick(&map, &mut units);
-        assert_eq!(p.queue(a).count, 0, "no training while reinforcing");
-        let per_hour_points = p.industry(a) / 24.0 / STRENGTH_COST;
+        let per_hour = p.industry(a) / 24.0;
         let strength = units.get(id).unwrap().strength;
-        assert!(
-            (strength - (90.0 + per_hour_points)).abs() < 1e-3,
-            "{strength}"
-        );
-
-        // Once full again, the next hour starts a new division.
-        let hours = (10.0 / per_hour_points).ceil() as u32;
-        for _ in 0..hours {
-            p.tick(&map, &mut units);
-        }
-        assert_eq!(units.get(id).unwrap().strength, MAX_STRENGTH);
-        p.tick(&map, &mut units);
-        assert_eq!(p.queue(a).count, 1);
+        assert!((strength - (50.0 + 0.25 * per_hour / STRENGTH_COST)).abs() < 1e-3);
+        assert!((p.progress(a) - 0.75 * per_hour).abs() < 1e-3);
     }
 
     #[test]
-    fn queued_training_comes_before_reinforcing() {
+    fn unneeded_reinforcement_goes_to_training() {
         let (map, a, _) = setup();
         let mut p = Production::new(&map);
         let mut units = Units::default();
-        let id = units.add(a, HexCoord::new(0, 0));
-        units.damage_for_test(id, 10.0);
-        p.enqueue(a);
+        units.add(a, HexCoord::new(0, 0));
+        p.set_reinforce_share(a, 1.0);
         p.tick(&map, &mut units);
-        assert_eq!(units.get(id).unwrap().strength, 90.0);
-        assert!(p.queue(a).progress > 0.0);
+        assert!((p.progress(a) - p.industry(a) / 24.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn share_is_clamped() {
+        let (map, a, _) = setup();
+        let mut p = Production::new(&map);
+        p.set_reinforce_share(a, 3.0);
+        assert_eq!(p.reinforce_share(a), 1.0);
+        p.set_reinforce_share(a, -1.0);
+        assert_eq!(p.reinforce_share(a), 0.0);
     }
 
     #[test]

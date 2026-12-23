@@ -181,10 +181,8 @@ async fn main() {
             }
             Phase::Playing { player } => {
                 draw_clock(&mut ui, &clock);
-                match draw_production(&mut ui, &production, &units, player) {
-                    Some(QueueChange::Add) => production.enqueue(player),
-                    Some(QueueChange::Remove) => production.dequeue(player),
-                    None => {}
+                if let Some(share) = draw_production(&mut ui, &production, &units, player) {
+                    production.set_reinforce_share(player, share);
                 }
             }
         }
@@ -315,20 +313,16 @@ fn draw_selection_panel(
     clicked
 }
 
-enum QueueChange {
-    Add,
-    Remove,
-}
-
-/// Top-right panel under the clock: industry and the training queue.
+/// Top-right panel under the clock: industry, training progress and the
+/// reinforce/train slider. Returns the new reinforce share if changed.
 fn draw_production(
     ui: &mut Ui,
     production: &Production,
     units: &Units,
     player: CountryId,
-) -> Option<QueueChange> {
+) -> Option<f32> {
     const W: f32 = 380.0;
-    const H: f32 = 104.0;
+    const H: f32 = 108.0;
     let x = screen_width() - W;
     let y = 70.0;
     ui.panel(Rect::new(x, y, W, H));
@@ -341,44 +335,35 @@ fn draw_production(
         WHITE,
     );
 
-    let q = production.queue(player);
-    let status = match production.hours_to_next(player) {
-        Some(hours) => {
-            let days = (hours / 24.0).ceil();
-            format!("Training {} division(s), next in {days:.0} d", q.count)
-        }
-        None if units.has_damaged(player) => "Reinforcing damaged divisions".to_owned(),
-        None => "Nothing in training".to_owned(),
+    let status = match production.hours_to_next(player, units) {
+        Some(hours) => format!("Next division in {:.0} d", (hours / 24.0).ceil()),
+        None => "No industry".to_owned(),
     };
     draw_text(&status, x + 10.0, y + 46.0, 18.0, LIGHTGRAY);
-    let fraction = (q.progress / production::DIVISION_COST).clamp(0.0, 1.0);
-    draw_rectangle(
-        x + 10.0,
-        y + 54.0,
-        W - 20.0,
-        6.0,
-        Color::new(0.0, 0.0, 0.0, 0.7),
-    );
-    draw_rectangle(
-        x + 10.0,
-        y + 54.0,
-        (W - 20.0) * fraction,
-        6.0,
-        Color::new(0.95, 0.7, 0.2, 1.0),
-    );
+    let fraction = (production.progress(player) / production::DIVISION_COST).clamp(0.0, 1.0);
+    let bar = Rect::new(x + 10.0, y + 54.0, W - 20.0, 6.0);
+    draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
+    let amber = Color::new(0.95, 0.7, 0.2, 1.0);
+    draw_rectangle(bar.x, bar.y, bar.w * fraction, bar.h, amber);
 
-    let add = ui.button(
-        Rect::new(x + 10.0, y + 68.0, W - 70.0, 28.0),
-        "Train division",
+    let share = production.reinforce_share(player);
+    let reinforce = format!("Reinforce {:.0}%", share * 100.0);
+    let train = format!("Train {:.0}%", (1.0 - share) * 100.0);
+    draw_text(
+        &reinforce,
+        x + 10.0,
+        y + 80.0,
+        18.0,
+        Color::new(0.3, 0.85, 0.3, 1.0),
     );
-    let remove = ui.button(Rect::new(x + W - 52.0, y + 68.0, 42.0, 28.0), "-");
-    if add {
-        Some(QueueChange::Add)
-    } else if remove {
-        Some(QueueChange::Remove)
-    } else {
-        None
-    }
+    let dims = measure_text(&train, None, 18, 1.0);
+    draw_text(&train, x + W - 10.0 - dims.width, y + 80.0, 18.0, amber);
+    let new_share = ui.slider(
+        "reinforce",
+        Rect::new(x + 14.0, y + 90.0, W - 28.0, 6.0),
+        share,
+    );
+    (new_share != share).then_some(new_share)
 }
 
 /// Bottom-center panel about another country. Returns true when the

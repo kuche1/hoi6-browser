@@ -29,6 +29,9 @@ pub fn preload_font() {
 pub struct Ui {
     areas: Vec<Rect>,
     last_frame_areas: Vec<Rect>,
+    /// The slider being dragged, by id; it keeps following the mouse
+    /// until the button is released, even outside its track.
+    dragging: Option<&'static str>,
 }
 
 impl Ui {
@@ -70,6 +73,47 @@ impl Ui {
         );
         self.areas.push(rect);
         hovered && is_mouse_button_pressed(MouseButton::Left)
+    }
+
+    /// A horizontal slider for a value in 0..=1, snapped to 5% steps.
+    /// Returns the (possibly changed) value.
+    pub fn slider(&mut self, id: &'static str, rect: Rect, value: f32) -> f32 {
+        let mouse = Vec2::from(mouse_position());
+        // A taller hit area than the drawn track, so it's easy to grab.
+        let hit = Rect::new(rect.x - 6.0, rect.y - 8.0, rect.w + 12.0, rect.h + 16.0);
+        if hit.contains(mouse) && is_mouse_button_pressed(MouseButton::Left) {
+            self.dragging = Some(id);
+        }
+        if !is_mouse_button_down(MouseButton::Left) && self.dragging == Some(id) {
+            self.dragging = None;
+        }
+        let mut value = value;
+        if self.dragging == Some(id) {
+            let raw = ((mouse.x - rect.x) / rect.w).clamp(0.0, 1.0);
+            value = (raw * 20.0).round() / 20.0;
+        }
+
+        draw_rectangle(
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            Color::new(0.0, 0.0, 0.0, 0.7),
+        );
+        draw_rectangle(
+            rect.x,
+            rect.y,
+            rect.w * value,
+            rect.h,
+            Color::new(0.3, 0.85, 0.3, 1.0),
+        );
+        let hx = rect.x + rect.w * value;
+        let hovered = hit.contains(mouse) || self.dragging == Some(id);
+        let knob = if hovered { WHITE } else { LIGHTGRAY };
+        draw_rectangle(hx - 4.0, rect.y - 5.0, 8.0, rect.h + 10.0, knob);
+        draw_rectangle_lines(hx - 4.0, rect.y - 5.0, 8.0, rect.h + 10.0, 1.0, BLACK);
+        self.areas.push(hit);
+        value
     }
 
     /// A clickable list row: `label` on the left, `detail` on the right.
