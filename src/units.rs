@@ -127,7 +127,7 @@ impl Units {
         units
     }
 
-    fn add(&mut self, owner: CountryId, pos: HexCoord) -> DivisionId {
+    pub fn add(&mut self, owner: CountryId, pos: HexCoord) -> DivisionId {
         let id = DivisionId(self.next_id);
         self.next_id += 1;
         let number = self.divisions.iter().filter(|d| d.owner == owner).count() as u32 + 1;
@@ -142,6 +142,10 @@ impl Units {
             strength: MAX_STRENGTH,
         });
         id
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Division> {
+        self.divisions.iter()
     }
 
     pub fn get(&self, id: DivisionId) -> Option<&Division> {

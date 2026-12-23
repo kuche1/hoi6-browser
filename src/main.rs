@@ -1,3 +1,4 @@
+mod ai;
 mod camera;
 mod clock;
 mod diplomacy;
@@ -55,6 +56,7 @@ async fn main() {
     let mut units = Units::spawn_initial(&map);
     let mut selection = Selection::default();
     let mut diplomacy = Diplomacy::default();
+    let mut hours_until_ai: u32 = 0;
     // Where the right button went down, to tell a click (move order)
     // from a drag (pan).
     let mut right_press: Option<Vec2> = None;
@@ -106,7 +108,7 @@ async fn main() {
             mode = MapMode::Terrain;
         }
 
-        if let Phase::Playing { .. } = phase {
+        if let Phase::Playing { player } = phase {
             if is_key_pressed(KeyCode::Space) {
                 clock.toggle_pause();
             }
@@ -117,6 +119,11 @@ async fn main() {
                 clock.slower();
             }
             for _ in 0..clock.update(get_frame_time()) {
+                if hours_until_ai == 0 {
+                    ai::run(&mut units, &map, &diplomacy, player);
+                    hours_until_ai = ai::HOURS_BETWEEN_RUNS;
+                }
+                hours_until_ai -= 1;
                 units.tick(&mut map, &diplomacy);
             }
             selection.retain(|id| units.get(id).is_some());

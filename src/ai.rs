@@ -1,0 +1,216 @@
+//! A simple AI for countries the player doesn't control.
+//!
+//! Each run, every AI country at war:
+//! 1. finds its front: own provinces next to enemy land. Fronts with enemy
+//!    divisions next to them are *threatened* and want two divisions;
+//! 2. keeps divisions already on the front where they are and sends the
+//!    rest to the nearest uncovered front province, threatened ones first;
+//! 3. lets rested front divisions push into a neighbouring enemy province
+//!    that is empty, or attack one whose defenders are clearly weaker.
+
+use std::collections::HashMap;
+
+use crate::diplomacy::Diplomacy;
+use crate::hex::HexCoord;
+use crate::map::{CountryId, Map};
+use crate::units::{DivisionId, MAX_ORG, Units};
+
+/// How often the AI thinks, in game hours.
+pub const HOURS_BETWEEN_RUNS: u32 = 6;
+
+/// A front division attacks only with at least this much organization...
+const ATTACK_MIN_ORG: f32 = 0.9 * MAX_ORG;
+/// ...and only if the defenders' organization is below this share of its own.
+const ATTACK_ODDS: f32 = 0.7;
+
+pub fn run(units: &mut Units, map: &Map, diplomacy: &Diplomacy, player: CountryId) {
+    let countries: Vec<CountryId> = map
+        .countries()
+        .map(|(id, _)| id)
+        .filter(|&id| id != player && diplomacy.enemies(id).next().is_some())
+        .collect();
+    for country in countries {
+        run_country(units, map, diplomacy, country);
+    }
+}
+
+fn run_country(units: &mut Units, map: &Map, diplomacy: &Diplomacy, country: CountryId) {
+    let is_enemy = |c: HexCoord| {
+        map.owner_at(c)
+            .is_some_and(|o| diplomacy.at_war(country, o))
+    };
+    // Total organization of enemy divisions per province. Enemies don't
+    // move while this country decides, so a snapshot is enough.
+    let mut enemy_org: HashMap<HexCoord, f32> = HashMap::new();
+    for d in units.iter().filter(|d| diplomacy.at_war(country, d.owner)) {
+        *enemy_org.entry(d.pos).or_default() += d.org;
+    }
+
+    // 1. Front provinces and how many divisions each wants.
+    let mut wanted: HashMap<HexCoord, usize> = HashMap::new();
+    for p in map.provinces().iter().filter(|p| p.owner == Some(country)) {
+        let enemy_land = p.coord.neighbors().into_iter().filter(|&n| is_enemy(n));
+        let mut borders_enemy = false;
+        let mut threatened = false;
+        for n in enemy_land {
+            borders_enemy = true;
+            threatened |= enemy_org.contains_key(&n);
+        }
+        if borders_enemy {
+            wanted.insert(p.coord, if threatened { 2 } else { 1 });
+        }
+    }
+    if wanted.is_empty() {
+        return;
+    }
+
+    // Divisions free to take orders: not mid-battle, and not already
+    // pushing into enemy land (re-ordering those would restart their move).
+    let free: Vec<(DivisionId, HexCoord, f32)> = units
+        .iter()
+        .filter(|d| {
+            d.owner == country
+                && !units.is_attacking(diplomacy, d)
+                && !d.path.last().is_some_and(|&dest| is_enemy(dest))
+        })
+        .map(|d| (d.id, d.path.last().copied().unwrap_or(d.pos), d.org))
+        .collect();
+
+    // 2. Divisions already standing on (or heading to) a front slot keep it.
+    let mut filled: HashMap<HexCoord, usize> = HashMap::new();
+    let mut unassigned = Vec::new();
+    for &(id, dest, _) in &free {
+        let slot_open = wanted
+            .get(&dest)
+            .is_some_and(|&want| filled.get(&dest).copied().unwrap_or(0) < want);
+        if slot_open {
+            *filled.entry(dest).or_default() += 1;
+        } else {
+            unassigned.push((id, dest));
+        }
+    }
+
+    // Open slots, threatened first; one round per "layer" so every front
+    // province gets a first division before any gets a second.
+    let max_want = wanted.values().copied().max().unwrap_or(0);
+    let mut slots: Vec<HexCoord> = Vec::new();
+    for layer in 1..=max_want {
+        let mut layer_slots: Vec<(usize, HexCoord)> = wanted
+            .iter()
+            .filter(|&(c, &want)| want >= layer && filled.get(c).copied().unwrap_or(0) < layer)
+            .map(|(&c, &want)| (want, c))
+            .collect();
+        // Threatened (want 2) first, then by position for determinism.
+        layer_slots.sort_by_key(|&(want, c)| (std::cmp::Reverse(want), c.row, c.col));
+        slots.extend(layer_slots.into_iter().map(|(_, c)| c));
+    }
+
+    for slot in slots {
+        let Some(best) = (0..unassigned.len()).min_by_key(|&i| unassigned[i].1.distance(slot))
+        else {
+            break;
+        };
+        let (id, _) = unassigned.swap_remove(best);
+        units.order_move(map, diplomacy, id, slot);
+    }
+
+    // 3. Rested divisions on the front push into enemy land.
+    let on_front: Vec<(DivisionId, HexCoord, f32)> = units
+        .iter()
+        .filter(|d| {
+            d.owner == country
+                && d.path.is_empty()
+                && d.org >= ATTACK_MIN_ORG
+                && wanted.contains_key(&d.pos)
+        })
+        .map(|d| (d.id, d.pos, d.org))
+        .collect();
+    for (id, pos, org) in on_front {
+        let target = pos
+            .neighbors()
+            .into_iter()
+            .filter(|&n| is_enemy(n))
+            .map(|n| (n, enemy_org.get(&n).copied().unwrap_or(0.0)))
+            .filter(|&(_, defence)| defence < org * ATTACK_ODDS)
+            // Prefer empty provinces, then the weakest defence.
+            .min_by(|(_, a), (_, b)| a.total_cmp(b));
+        if let Some((target, _)) = target {
+            units.order_move(map, diplomacy, id, target);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One row: AAA AAA BBB BBB BBB BBB, all plains. A (the player) is at
+    /// war with B.
+    fn setup() -> (Map, CountryId, CountryId, Diplomacy) {
+        let text = "size 6 1\ncountry AAA 1 1 1 A\ncountry BBB 2 2 2 B\ngrid\n\
+                    AAA AAA BBB BBB BBB BBB\nterrain\npppppp\n";
+        let map = Map::parse(text).unwrap();
+        let a = map.owner_at(HexCoord::new(0, 0)).unwrap();
+        let b = map.owner_at(HexCoord::new(2, 0)).unwrap();
+        let mut diplomacy = Diplomacy::default();
+        diplomacy.declare_war(a, b);
+        (map, a, b, diplomacy)
+    }
+
+    #[test]
+    fn idle_division_moves_to_front() {
+        let (map, a, b, diplomacy) = setup();
+        let mut units = Units::default();
+        let id = units.add(b, HexCoord::new(5, 0));
+        run(&mut units, &map, &diplomacy, a);
+        assert_eq!(
+            units.get(id).unwrap().path.last(),
+            Some(&HexCoord::new(2, 0))
+        );
+    }
+
+    #[test]
+    fn rested_front_division_takes_empty_enemy_province() {
+        let (map, a, b, diplomacy) = setup();
+        let mut units = Units::default();
+        let id = units.add(b, HexCoord::new(2, 0));
+        run(&mut units, &map, &diplomacy, a);
+        assert_eq!(units.get(id).unwrap().path, vec![HexCoord::new(1, 0)]);
+    }
+
+    #[test]
+    fn push_into_empty_province_is_not_cancelled_by_later_runs() {
+        let (mut map, a, b, diplomacy) = setup();
+        let mut units = Units::default();
+        let id = units.add(b, HexCoord::new(2, 0));
+        for hour in 0..30 {
+            if hour % HOURS_BETWEEN_RUNS == 0 {
+                run(&mut units, &map, &diplomacy, a);
+            }
+            units.tick(&mut map, &diplomacy);
+        }
+        assert_eq!(units.get(id).unwrap().pos, HexCoord::new(1, 0));
+        assert_eq!(map.owner_at(HexCoord::new(1, 0)), Some(b));
+    }
+
+    #[test]
+    fn does_not_attack_equal_defender() {
+        let (map, a, b, diplomacy) = setup();
+        let mut units = Units::default();
+        units.add(a, HexCoord::new(1, 0));
+        let id = units.add(b, HexCoord::new(2, 0));
+        run(&mut units, &map, &diplomacy, a);
+        assert!(units.get(id).unwrap().path.is_empty());
+    }
+
+    #[test]
+    fn player_and_peaceful_countries_are_left_alone() {
+        let (map, a, b, _) = setup();
+        let mut units = Units::default();
+        let player_div = units.add(a, HexCoord::new(0, 0));
+        let peaceful = units.add(b, HexCoord::new(5, 0));
+        run(&mut units, &map, &Diplomacy::default(), a);
+        assert!(units.get(player_div).unwrap().path.is_empty());
+        assert!(units.get(peaceful).unwrap().path.is_empty());
+    }
+}
