@@ -637,7 +637,16 @@ impl Units {
             stack.strength += d.strength;
         }
 
-        let w = (HEX_SIZE * camera.zoom * 1.3).clamp(26.0, 48.0);
+        // Counters keep a readable size, but zoomed far out (where they
+        // would cover whole groups of hexes) they become small dark boxes
+        // that scale with the map.
+        let natural = HEX_SIZE * camera.zoom * 1.3;
+        let compact = natural < COMPACT_WIDTH;
+        let w = if compact {
+            natural
+        } else {
+            natural.clamp(26.0, 48.0)
+        };
         let h = w * 0.62;
         let (sw, sh) = (screen_width(), screen_height());
         for (&(pos, owner), stack) in &stacks {
@@ -646,6 +655,20 @@ impl Units {
                 continue;
             }
             let color = map.country(owner).color;
+            if compact {
+                // Dark like a full counter, so it stands out on the
+                // country's own color, with a strip of that color.
+                let (x, y) = (c.x - w / 2.0, c.y - h / 2.0);
+                draw_rectangle(x, y, w, h, Color::new(0.12, 0.12, 0.12, 0.95));
+                draw_rectangle(x, y, w * 0.3, h, color);
+                let (outline, thickness) = if stack.selected {
+                    (YELLOW, 2.0)
+                } else {
+                    (BLACK, 1.0)
+                };
+                draw_rectangle_lines(x, y, w, h, thickness, outline);
+                continue;
+            }
             draw_counter(c, w, h, color, stack.count, stack.selected);
             // Corner mark: orange holds the front, red attacks.
             let mark = match stack.front {
@@ -672,6 +695,10 @@ impl Units {
             let Some(&next) = d.path.first() else {
                 continue;
             };
+            // Zoomed far out, only the player's own arrows.
+            if compact && Some(d.owner) != player {
+                continue;
+            }
             let (from, center) = (to_screen(d.pos), to_screen(next));
             let mut start = from + counter_exit(center - from, w, h);
             // Stop at the edge of a counter standing in the target, so
@@ -732,6 +759,9 @@ const PROGRESS_COLOR: Color = Color::new(0.2, 1.0, 0.3, 1.0);
 const PROGRESS_BACK: Color = Color::new(0.0, 0.0, 0.0, 0.7);
 const ATTACK_COLOR: Color = Color::new(1.0, 0.25, 0.2, 1.0);
 const RETREAT_COLOR: Color = WHITE;
+/// When counters would naturally be narrower than this (px), they are
+/// drawn as small boxes instead.
+const COMPACT_WIDTH: f32 = 12.0;
 const FRONT_COLOR: Color = Color::new(1.0, 0.6, 0.1, 1.0);
 const OFFENSIVE_COLOR: Color = Color::new(0.9, 0.1, 0.1, 1.0);
 const ORG_COLOR: Color = Color::new(0.3, 0.85, 0.3, 1.0);
