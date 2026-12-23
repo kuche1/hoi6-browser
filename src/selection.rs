@@ -63,11 +63,20 @@ impl Selection {
         }
     }
 
-    /// Keeps only the first half of the selection (at least one), to split
-    /// a group in two. The rest stay listed, so they can be picked again.
-    pub fn halve(&mut self) {
-        let keep = (self.selected.len() / 2).max(1);
-        self.selected.truncate(keep);
+    /// Splits the selection in two and keeps one part: the first half
+    /// (`first`, at least one division) or the rest. The two choices are
+    /// complements, so together they cover the whole selection. Dropped
+    /// divisions stay listed, so they can be picked again.
+    pub fn halve(&mut self, first: bool) {
+        if self.selected.len() < 2 {
+            return;
+        }
+        let split = self.selected.len() / 2;
+        if first {
+            self.selected.truncate(split);
+        } else {
+            self.selected.drain(..split);
+        }
     }
 
     /// Drops divisions that no longer exist.
@@ -113,13 +122,31 @@ mod tests {
         let d = ids(5);
         let mut s = Selection::default();
         s.click_province(&d, false);
-        s.halve();
+        s.halve(true);
         assert_eq!(s.selected(), &d[..2]);
         assert_eq!(s.listed(), &d[..]);
-        s.halve();
+        s.halve(true);
         assert_eq!(s.selected(), &d[..1]);
-        s.halve();
+        s.halve(true);
         assert_eq!(s.selected(), &d[..1], "never empties the selection");
+    }
+
+    #[test]
+    fn second_half_is_the_complement_of_the_first() {
+        let d = ids(5);
+        let mut first = Selection::default();
+        first.click_province(&d, false);
+        let mut second = Selection::default();
+        second.click_province(&d, false);
+        first.halve(true);
+        second.halve(false);
+        assert_eq!(first.selected(), &d[..2]);
+        assert_eq!(second.selected(), &d[2..]);
+
+        let mut one = Selection::default();
+        one.click_province(&d[..1], false);
+        one.halve(false);
+        assert_eq!(one.selected(), &d[..1], "never empties the selection");
     }
 
     #[test]

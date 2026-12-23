@@ -87,8 +87,12 @@ async fn main() {
                 }
             }
         }
+        // D keeps the first half of the selection, S the other half.
         if is_key_pressed(KeyCode::D) {
-            selection.halve();
+            selection.halve(true);
+        }
+        if is_key_pressed(KeyCode::S) {
+            selection.halve(false);
         }
         if is_key_pressed(KeyCode::H) {
             for &id in selection.selected() {
@@ -304,7 +308,7 @@ fn draw_selection_panel(
         draw_text(&more, 10.0, row_y + 14.0, 18.0, GRAY);
     }
     draw_text(
-        "R-click: move   Shift+R-click: add stop   H: halt   D: half",
+        "R-click: move   Shift+R-click: add stop   H: halt   D/S: half",
         10.0,
         y + h - 10.0,
         16.0,
