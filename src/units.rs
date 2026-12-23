@@ -185,6 +185,39 @@ impl Units {
         true
     }
 
+    /// Stops a division where it is, cancelling its orders.
+    pub fn halt(&mut self, id: DivisionId) {
+        if let Some(d) = self.divisions.iter_mut().find(|d| d.id == id) {
+            d.path.clear();
+            d.progress = 0;
+        }
+    }
+
+    /// Removes every division of `country` (e.g. when it is defeated).
+    pub fn remove_country(&mut self, country: CountryId) {
+        self.divisions.retain(|d| d.owner != country);
+    }
+
+    /// Adds a waypoint: after its current path, the division continues to
+    /// `target`. Returns false if there is no path from the current end.
+    pub fn order_move_append(
+        &mut self,
+        map: &Map,
+        diplomacy: &Diplomacy,
+        id: DivisionId,
+        target: HexCoord,
+    ) -> bool {
+        let Some(d) = self.divisions.iter_mut().find(|d| d.id == id) else {
+            return false;
+        };
+        let from = d.path.last().copied().unwrap_or(d.pos);
+        let Some(more) = find_path(map, diplomacy, d.owner, from, target) else {
+            return false;
+        };
+        d.path.extend(more);
+        true
+    }
+
     /// Whether a division of a country at war with `country` is in `coord`.
     fn enemy_at(&self, diplomacy: &Diplomacy, country: CountryId, coord: HexCoord) -> bool {
         self.divisions
@@ -383,6 +416,22 @@ impl Units {
             } else if let Some(fraction) = d.step_fraction(map) {
                 draw_arrow(start, to, fraction, PROGRESS_COLOR);
             }
+        }
+    }
+}
+
+/// A country at war that has lost all its land is defeated: its wars end
+/// and its remaining divisions are disbanded.
+pub fn defeat_landless_countries(map: &Map, diplomacy: &mut Diplomacy, units: &mut Units) {
+    let at_war: Vec<CountryId> = map
+        .countries()
+        .map(|(id, _)| id)
+        .filter(|&id| diplomacy.enemies(id).next().is_some())
+        .collect();
+    for country in at_war {
+        if map.province_count(country) == 0 {
+            diplomacy.end_wars_of(country);
+            units.remove_country(country);
         }
     }
 }
@@ -807,6 +856,58 @@ ppp~p
         assert_eq!(att.pos, HexCoord::new(1, 0));
         assert_eq!(units.get(def).unwrap().pos, HexCoord::new(2, 0));
         assert_eq!(map.owner_at(HexCoord::new(2, 0)), Some(b));
+    }
+
+    #[test]
+    fn waypoints_extend_the_path() {
+        let (mut map, a, _) = setup();
+        let none = Diplomacy::default();
+        let mut units = Units::default();
+        let id = units.add(a, HexCoord::new(0, 0));
+        assert!(units.order_move(&map, &none, id, HexCoord::new(2, 0)));
+        assert!(units.order_move_append(&map, &none, id, HexCoord::new(2, 2)));
+        let path = &units.get(id).unwrap().path;
+        assert_eq!(path[..2], [HexCoord::new(1, 0), HexCoord::new(2, 0)]);
+        assert_eq!(path.last(), Some(&HexCoord::new(2, 2)));
+        // Appending to an idle division is a normal move.
+        let idle = units.add(a, HexCoord::new(0, 2));
+        assert!(units.order_move_append(&map, &none, idle, HexCoord::new(1, 2)));
+        assert_eq!(units.get(idle).unwrap().path, vec![HexCoord::new(1, 2)]);
+        // Unreachable waypoints are refused and keep the old path.
+        assert!(!units.order_move_append(&map, &none, id, HexCoord::new(4, 0)));
+        assert_eq!(
+            units.get(id).unwrap().path.last(),
+            Some(&HexCoord::new(2, 2))
+        );
+        units.tick(&mut map, &none);
+    }
+
+    #[test]
+    fn conquering_all_land_ends_the_war() {
+        // AAA AAA BBB ---: B has a single province.
+        let (mut map, a, b, mut diplomacy) = front("ppp~", "AAA AAA BBB ---");
+        let mut units = Units::default();
+        let att = units.add(a, HexCoord::new(1, 0));
+        units.order_move(&map, &diplomacy, att, HexCoord::new(2, 0));
+        for _ in 0..24 {
+            units.tick(&mut map, &diplomacy);
+            defeat_landless_countries(&map, &mut diplomacy, &mut units);
+        }
+        assert_eq!(map.owner_at(HexCoord::new(2, 0)), Some(a));
+        assert!(!diplomacy.at_war(a, b));
+        assert!(units.iter().all(|d| d.owner == a));
+    }
+
+    #[test]
+    fn halt_cancels_orders() {
+        let (map, a, _) = setup();
+        let none = Diplomacy::default();
+        let mut units = Units::default();
+        let id = units.add(a, HexCoord::new(0, 0));
+        units.order_move(&map, &none, id, HexCoord::new(2, 0));
+        units.halt(id);
+        assert!(units.get(id).unwrap().path.is_empty());
+        assert_eq!(units.get(id).unwrap().step_fraction(&map), None);
     }
 
     #[test]

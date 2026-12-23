@@ -84,6 +84,11 @@ async fn main() {
                 }
             }
         }
+        if is_key_pressed(KeyCode::H) {
+            for &id in selection.selected() {
+                units.halt(id);
+            }
+        }
         if is_key_pressed(KeyCode::Escape) {
             selection.clear();
             selected = None;
@@ -96,8 +101,14 @@ async fn main() {
         if is_mouse_button_released(MouseButton::Right) {
             let was_click = right_press.take().is_some_and(|p| p.distance(mouse) < 6.0);
             if let Some(target) = hovered.filter(|_| was_click) {
+                // Shift adds a waypoint after the current route.
+                let append = shift_down();
                 for &id in selection.selected() {
-                    units.order_move(&map, &diplomacy, id, target);
+                    if append {
+                        units.order_move_append(&map, &diplomacy, id, target);
+                    } else {
+                        units.order_move(&map, &diplomacy, id, target);
+                    }
                 }
             }
         }
@@ -125,6 +136,7 @@ async fn main() {
                 }
                 hours_until_ai -= 1;
                 units.tick(&mut map, &diplomacy);
+                units::defeat_landless_countries(&map, &mut diplomacy, &mut units);
             }
             selection.retain(|id| units.get(id).is_some());
         }
@@ -280,7 +292,7 @@ fn draw_selection_panel(
         draw_text(&more, 10.0, row_y + 14.0, 18.0, GRAY);
     }
     draw_text(
-        "Right click: move   Click row: pick   Shift: add   Esc: clear",
+        "R-click: move   Shift+R-click: add stop   H: halt",
         10.0,
         y + h - 10.0,
         16.0,

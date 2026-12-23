@@ -25,6 +25,11 @@ impl Diplomacy {
         }
     }
 
+    /// Ends every war `country` is in (e.g. because it was defeated).
+    pub fn end_wars_of(&mut self, country: CountryId) {
+        self.wars.retain(|&(a, b)| a != country && b != country);
+    }
+
     /// Countries at war with `country`.
     pub fn enemies(&self, country: CountryId) -> impl Iterator<Item = CountryId> + '_ {
         self.wars.iter().filter_map(move |&(a, b)| {
@@ -56,6 +61,22 @@ mod tests {
         assert!(d.at_war(a, b) && d.at_war(b, a));
         assert!(!d.at_war(a, c));
         assert_eq!(d.enemies(a).collect::<Vec<_>>(), vec![b]);
+    }
+
+    #[test]
+    fn ending_wars_of_one_country_keeps_others() {
+        let (a, b, c) = (
+            CountryId::from_raw(0),
+            CountryId::from_raw(1),
+            CountryId::from_raw(2),
+        );
+        let mut d = Diplomacy::default();
+        d.declare_war(a, b);
+        d.declare_war(a, c);
+        d.declare_war(b, c);
+        d.end_wars_of(a);
+        assert!(!d.at_war(a, b) && !d.at_war(a, c));
+        assert!(d.at_war(b, c));
     }
 
     #[test]
