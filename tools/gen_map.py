@@ -2,7 +2,11 @@
 """Rasterize real-world countries and terrain onto the game's hex grid.
 
 Usage:
-    python3 -I tools/gen_map.py DATA_DIR OUTPUT.map
+    python3 -I tools/gen_map.py DATA_DIR OUTPUT.map [1936]
+
+With 1936, land and terrain stay the same but each land hex is owned by
+its country of 1936: see `owner_1936`. Those borders are this project's
+own, drawn from historical facts.
 
 DATA_DIR caches the downloaded source data (it is created if missing):
   - countries.geojson: Natural Earth 1:50m admin-0 countries (public domain)
@@ -148,6 +152,120 @@ def country_at(countries, lon, lat):
             ):
                 return tag
     return None
+
+
+# --- 1936 borders -------------------------------------------------------
+#
+# Each land hex keeps its modern Natural Earth country unless one of the
+# regions below covers it: a polygon of (lon, lat) points, traced through
+# towns on either side of the 1936 border. A region only applies to land of
+# the modern countries it lists; the first matching region wins. Modern
+# countries are then mapped by MODERN_TO_1936. Colonies, mandates and
+# protectorates go to the country ruling them.
+
+# Interwar Poland (1922-1938), from the Baltic coast of the Corridor
+# clockwise. Danzig, left out, counts as German here.
+POLAND_1936 = [
+    (17.9, 54.9), (18.6, 54.9), (18.57, 54.47), (18.35, 54.3), (18.6, 54.17),
+    (18.85, 54.0), (18.95, 53.6), (19.25, 53.45), (19.6, 53.4), (20.0, 53.3),
+    (20.8, 53.27), (21.3, 53.3), (21.8, 53.45), (22.1, 53.55), (22.55, 53.75),
+    (22.65, 54.1), (22.8, 54.36), (23.5, 54.15), (23.9, 54.1), (24.1, 54.15),
+    (24.3, 54.4), (24.75, 54.8), (25.3, 55.1), (25.7, 55.35), (26.2, 55.5),
+    (26.6, 55.7), (27.6, 55.8), (28.15, 55.75), (28.0, 55.3), (27.85, 54.85),
+    (27.4, 54.3), (27.35, 54.1), (27.2, 53.85), (26.95, 53.5), (27.0, 53.2),
+    (27.3, 52.95), (27.4, 52.5), (27.6, 52.1), (28.0, 52.0), (27.5, 51.5),
+    (27.3, 51.1), (27.35, 50.6), (26.9, 50.25), (26.6, 50.05), (26.25, 49.6),
+    (26.1, 49.1), (26.25, 48.75), (26.35, 48.6), (25.7, 48.6), (25.3, 48.3),
+    (24.9, 47.85), (24.6, 47.6), (22.0, 48.8), (18.5, 49.3), (18.35, 49.95),
+    (18.45, 50.1), (18.7, 50.2), (18.85, 50.32), (18.75, 50.45), (18.6, 50.75),
+    (18.3, 51.0), (18.0, 51.15), (17.85, 51.3), (17.75, 51.45), (17.3, 51.62),
+    (16.85, 51.55), (16.45, 51.75), (16.25, 51.85), (16.0, 52.1), (15.85, 52.3),
+    (15.8, 52.6), (16.1, 52.85), (16.6, 53.0), (16.95, 53.1), (17.3, 53.3),
+    (17.45, 53.7), (17.65, 54.05), (17.85, 54.4),
+]
+REGIONS_1936 = [
+    # Carpathian Ruthenia: Czechoslovak until 1939.
+    ("CSK", {"UKR"}, [
+        (22.15, 48.4), (22.55, 49.1), (22.9, 49.0), (23.5, 48.7), (24.6, 48.0),
+        (24.9, 47.75), (24.0, 47.9), (23.3, 48.0), (22.8, 47.9), (22.3, 48.1),
+    ]),
+    # Bessarabia and Northern Bukovina: Romanian, up to the Dniester.
+    ("ROU", {"UKR", "MDA"}, [
+        (24.9, 47.85), (25.2, 48.2), (25.55, 48.45), (25.75, 48.65), (26.2, 48.62),
+        (26.6, 48.55), (27.5, 48.45), (27.8, 48.15), (28.3, 47.9), (28.9, 47.45), (29.2, 47.05),
+        (29.6, 46.85), (29.95, 46.45), (30.15, 46.25), (30.5, 46.05),
+        (30.2, 45.85), (29.7, 45.4), (29.7, 45.1), (28.0, 45.3), (26.5, 47.0),
+    ]),
+    # Southern Dobruja: Romanian 1913-1940.
+    ("ROU", {"BGR"}, [
+        (26.4, 44.15), (27.0, 44.2), (28.7, 44.0), (28.7, 43.35), (28.0, 43.33),
+        (27.3, 43.6), (26.6, 43.95),
+    ]),
+    ("POL", {"POL", "LTU", "BLR", "UKR"}, POLAND_1936),
+    # East Prussia's northern half (today's Kaliningrad).
+    ("DEU", {"RUS"}, [(19.5, 54.3), (22.9, 54.4), (22.9, 55.4), (19.5, 55.4)]),
+    # Finnish Karelia (the Karelian Isthmus and north of Lake Ladoga).
+    ("FIN", {"RUS"}, [
+        (27.7, 60.4), (29.6, 60.1), (30.1, 60.2), (30.5, 60.5), (31.0, 60.6),
+        (32.1, 61.35), (31.2, 62.1), (30.5, 62.2), (29.0, 61.2),
+    ]),
+    # Salla and Petsamo.
+    ("FIN", {"RUS"}, [(29.2, 66.5), (30.1, 66.6), (30.2, 67.2), (29.3, 67.2)]),
+    ("FIN", {"RUS"}, [
+        (28.4, 69.0), (28.9, 68.8), (30.9, 68.8), (31.5, 69.3), (32.4, 69.5),
+        (32.4, 70.0), (29.0, 69.9),
+    ]),
+    # Estonian Petseri and Narva's east bank.
+    ("EST", {"RUS"}, [(27.3, 57.55), (27.9, 57.55), (28.1, 57.9), (27.7, 58.0)]),
+    ("EST", {"RUS"}, [(28.0, 59.5), (28.3, 59.45), (28.35, 59.0), (28.0, 59.0)]),
+    # The Julian March, Istria, Fiume and the Kvarner islands: Italian.
+    ("ITA", {"SVN", "HRV"}, [
+        (13.6, 46.55), (13.85, 46.4), (14.05, 46.15), (14.15, 45.9), (14.35, 45.65),
+        (14.45, 45.38), (14.55, 45.3), (14.5, 44.5), (13.5, 44.6), (13.3, 45.6),
+    ]),
+    # The Dodecanese: Italian 1912-1947.
+    ("ITA", {"GRC"}, [
+        (26.3, 37.45), (27.4, 37.45), (28.6, 36.6), (29.7, 36.2), (28.5, 35.3),
+        (26.6, 35.3), (26.3, 36.3),
+    ]),
+    # Hatay: part of French Syria until 1938.
+    ("FRA", {"TUR"}, [
+        (35.75, 35.85), (36.7, 35.9), (36.65, 36.5), (36.5, 36.9), (35.9, 36.95),
+        (35.8, 36.3),
+    ]),
+    # Spanish Morocco, the northern strip.
+    ("ESP", {"MAR"}, [
+        (-6.5, 35.0), (-5.5, 34.95), (-4.5, 34.95), (-3.5, 34.85), (-2.2, 35.05),
+        (-2.3, 36.2), (-6.5, 36.2),
+    ]),
+]
+# Modern country -> 1936 owner, for land no region covers. Countries not
+# listed keep their tag and name.
+MODERN_TO_1936 = {
+    "POL": "DEU",  # Pomerania, Silesia and East Prussia's southern half
+    "CZE": "CSK", "SVK": "CSK",
+    "SVN": "YUG", "HRV": "YUG", "BIH": "YUG", "SRB": "YUG", "MNE": "YUG",
+    "MKD": "YUG", "KOS": "YUG",
+    "RUS": "SOV", "BLR": "SOV", "UKR": "SOV", "MDA": "SOV", "GEO": "SOV",
+    "ARM": "SOV", "AZE": "SOV", "KAZ": "SOV", "TKM": "SOV", "UZB": "SOV",
+    "KGZ": "SOV", "TJK": "SOV",
+    "ISL": "DNK", "FRO": "DNK", "GRL": "DNK",
+    "DZA": "FRA", "TUN": "FRA", "MAR": "FRA", "SYR": "FRA", "LBN": "FRA",
+    "LBY": "ITA",
+    "EGY": "GBR", "ISR": "GBR", "PSX": "GBR", "JOR": "GBR", "CYP": "GBR",
+    "CYN": "GBR", "MLT": "GBR", "KWT": "GBR", "QAT": "GBR", "BHR": "GBR",
+    "ARE": "GBR", "SAH": "ESP",
+}
+# Names of 1936 countries that no longer exist.
+NAMES_1936 = {"CSK": "Czechoslovakia", "YUG": "Yugoslavia", "SOV": "Soviet Union"}
+
+
+def owner_1936(modern_tag, lon, lat):
+    """The 1936 owner of a land point that is in `modern_tag` today."""
+    for owner, modern_tags, polygon in REGIONS_1936:
+        if modern_tag in modern_tags and ring_contains(polygon, lon, lat):
+            return owner
+    return MODERN_TO_1936.get(modern_tag, modern_tag)
 
 
 def assign_colors(grid):
@@ -413,9 +531,10 @@ def classify(elevations, covers):
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4) or sys.argv[3:] not in ([], ["1936"]):
         sys.exit(__doc__)
     data_dir, out_path = sys.argv[1], sys.argv[2]
+    year_1936 = sys.argv[3:] == ["1936"]
     os.makedirs(data_dir, exist_ok=True)
     countries_path = os.path.join(data_dir, "countries.geojson")
     landcover_path = os.path.join(data_dir, "landcover.png")
@@ -443,6 +562,8 @@ def main():
             y = Y_MAX - size * 1.5 * row  # row 0 is the north edge
             lon, lat = project_inverse(x, y)
             tag = country_at(countries, lon, lat)
+            if tag and year_1936:
+                tag = owner_1936(tag, lon, lat)
             if tag:
                 used.add(tag)
                 samples = [project_inverse(x + dx, y - dy) for dx, dy in offsets]
@@ -460,14 +581,16 @@ def main():
     with open(out_path, "w", encoding="utf-8") as out:
         out.write("# Generated by tools/gen_map.py. Sources:\n")
         out.write("#   borders: Natural Earth 1:50m admin-0 countries (public domain)\n")
+        if year_1936:
+            out.write("#     moved to 1936 by this project's own rules (tools/gen_map.py)\n")
         out.write("#   land cover: NASA GIBS, MODIS MCD12Q1 IGBP land cover 2024\n")
         out.write("#   elevation: AWS Terrain Tiles / Mapzen (SRTM, GMTED2010, ETOPO1 and others)\n")
         out.write(f"size {COLS} {rows}\n")
         colors = assign_colors(grid)
-        for tag, name, _color, _polys, _bbox in sorted(countries):
-            if tag in used:
-                r, g, b = colors[tag]
-                out.write(f"country {tag} {r} {g} {b} {name}\n")
+        names = {tag: name for tag, name, _c, _p, _b in countries} | NAMES_1936
+        for tag in sorted(used):
+            r, g, b = colors[tag]
+            out.write(f"country {tag} {r} {g} {b} {names[tag]}\n")
         out.write("grid\n")
         for line in grid:
             out.write(" ".join(line) + "\n")

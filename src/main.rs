@@ -30,12 +30,20 @@ struct Scenario {
 }
 
 /// Every map to choose from. Add new ones here.
-const SCENARIOS: [Scenario; 1] = [Scenario {
-    name: "Europe 2026",
-    description: "Modern borders",
-    data: include_str!("../assets/europe_modern.map"),
-    start: Date::new(2026, 1, 1),
-}];
+const SCENARIOS: [Scenario; 2] = [
+    Scenario {
+        name: "Europe 1936",
+        description: "Interwar borders",
+        data: include_str!("../assets/europe_1936.map"),
+        start: Date::new(1936, 1, 1),
+    },
+    Scenario {
+        name: "Europe 2026",
+        description: "Modern borders",
+        data: include_str!("../assets/europe_modern.map"),
+        start: Date::new(2026, 1, 1),
+    },
+];
 
 fn window_conf() -> Conf {
     Conf {

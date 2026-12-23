@@ -460,16 +460,28 @@ mod tests {
         assert!(Map::parse(text).is_err());
     }
 
+    const BUNDLED_MAPS: [&str; 2] = [
+        include_str!("../assets/europe_modern.map"),
+        include_str!("../assets/europe_1936.map"),
+    ];
+
     #[test]
-    fn bundled_europe_map_loads() {
-        Map::parse(include_str!("../assets/europe_modern.map")).unwrap();
+    fn bundled_maps_load() {
+        for text in BUNDLED_MAPS {
+            Map::parse(text).unwrap();
+        }
     }
 
     #[test]
-    fn all_land_in_europe_is_connected() {
-        // Every land province can be walked to (over land and shallows)
-        // from every other one.
-        let map = Map::parse(include_str!("../assets/europe_modern.map")).unwrap();
+    fn all_land_is_connected() {
+        // On every bundled map, every land province can be walked to (over
+        // land and shallows) from every other one.
+        for text in BUNDLED_MAPS {
+            assert_land_connected(&Map::parse(text).unwrap());
+        }
+    }
+
+    fn assert_land_connected(map: &Map) {
         let walkable = |c: HexCoord| map.get(c).is_some_and(|p| p.terrain != Terrain::Sea);
         let land: Vec<HexCoord> = map
             .provinces()
