@@ -97,6 +97,14 @@ async fn main() {
         if is_key_pressed(KeyCode::H) {
             for &id in selection.selected() {
                 units.halt(id);
+                units.set_on_front(id, false);
+            }
+        }
+        // F hands the selected divisions to the front: they spread along
+        // the borders with enemies automatically (see `ai::run`).
+        if is_key_pressed(KeyCode::F) {
+            for &id in selection.selected() {
+                units.set_on_front(id, true);
             }
         }
         if is_key_pressed(KeyCode::Escape) {
@@ -114,6 +122,8 @@ async fn main() {
                 // Shift adds a waypoint after the current route.
                 let append = shift_down();
                 for &id in selection.selected() {
+                    // A manual order takes the division off the front.
+                    units.set_on_front(id, false);
                     if append {
                         units.order_move_append(&map, &diplomacy, id, target);
                     } else {
@@ -159,6 +169,9 @@ async fn main() {
 
         clear_background(Color::from_rgba(20, 30, 45, 255));
         map.draw(&camera, mode, selected, hovered, highlight);
+        if let Phase::Playing { player } = phase {
+            draw_front_line(&map, &diplomacy, &camera, player);
+        }
         units.draw(&map, &diplomacy, &camera, selection.selected());
         draw_info(&mut ui, &map, &diplomacy, &phase, selected);
         if let Phase::Playing { player } = phase {
@@ -247,6 +260,16 @@ fn draw_info(
     );
 }
 
+/// The player's borders with countries they are at war with, in red.
+fn draw_front_line(map: &Map, diplomacy: &Diplomacy, camera: &Camera, player: CountryId) {
+    let red = Color::new(0.9, 0.1, 0.1, 0.9);
+    let thickness = (3.0 * camera.zoom).clamp(2.0, 5.0);
+    for (a, b) in map.front_edges(player, |o| diplomacy.at_war(player, o)) {
+        let (a, b) = (camera.world_to_screen(a), camera.world_to_screen(b));
+        draw_line(a.x, a.y, b.x, b.y, thickness, red);
+    }
+}
+
 fn shift_down() -> bool {
     is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift)
 }
@@ -290,6 +313,8 @@ fn draw_selection_panel(
     for d in listed.iter().take(MAX_ROWS) {
         let orders = if units.is_attacking(diplomacy, d) {
             "Attacking".to_owned()
+        } else if d.on_front {
+            "Front".to_owned()
         } else if d.path.is_empty() {
             "Holding".to_owned()
         } else {
@@ -308,7 +333,7 @@ fn draw_selection_panel(
         draw_text(&more, 10.0, row_y + 14.0, 18.0, GRAY);
     }
     draw_text(
-        "R-click: move   Shift+R-click: add stop   H: halt   D/S: half",
+        "R-click: move  Shift: add stop  H: halt  F: front  S/D: half",
         10.0,
         y + h - 10.0,
         16.0,

@@ -76,6 +76,9 @@ pub struct Division {
     pub org: f32,
     /// Manpower and equipment, 0..=MAX_STRENGTH. At 0 the division is gone.
     pub strength: f32,
+    /// Assigned to the front by the player: placed along the borders with
+    /// enemies automatically (see `ai::run`).
+    pub on_front: bool,
 }
 
 impl Division {
@@ -144,6 +147,7 @@ impl Units {
             progress: 0,
             org: MAX_ORG,
             strength: MAX_STRENGTH,
+            on_front: false,
         });
         id
     }
@@ -187,6 +191,12 @@ impl Units {
         }
         d.path = path;
         true
+    }
+
+    pub fn set_on_front(&mut self, id: DivisionId, on_front: bool) {
+        if let Some(d) = self.divisions.iter_mut().find(|d| d.id == id) {
+            d.on_front = on_front;
+        }
     }
 
     /// Stops a division where it is, cancelling its orders.
@@ -452,6 +462,7 @@ impl Units {
         struct Stack {
             count: usize,
             selected: bool,
+            on_front: bool,
             org: f32,
             strength: f32,
         }
@@ -460,6 +471,7 @@ impl Units {
             let stack = stacks.entry((d.pos, d.owner)).or_default();
             stack.count += 1;
             stack.selected |= selected.contains(&d.id);
+            stack.on_front |= d.on_front;
             stack.org += d.org;
             stack.strength += d.strength;
         }
@@ -474,6 +486,12 @@ impl Units {
             }
             let color = map.country(owner).color;
             draw_counter(c, w, h, color, stack.count, stack.selected);
+            if stack.on_front {
+                // Red corner: assigned to the front.
+                let (x, y) = (c.x + w / 2.0, c.y - h / 2.0);
+                let s = h * 0.6;
+                draw_triangle(vec2(x, y), vec2(x - s, y), vec2(x, y + s), FRONT_COLOR);
+            }
             let n = stack.count as f32;
             let org = stack.org / n / MAX_ORG;
             let strength = stack.strength / n / MAX_STRENGTH;
@@ -525,6 +543,7 @@ const PATH_COLOR: Color = Color::new(0.1, 0.9, 0.2, 0.9);
 const PROGRESS_COLOR: Color = Color::new(0.2, 1.0, 0.3, 1.0);
 const PROGRESS_BACK: Color = Color::new(0.0, 0.0, 0.0, 0.7);
 const ATTACK_COLOR: Color = Color::new(1.0, 0.25, 0.2, 1.0);
+const FRONT_COLOR: Color = Color::new(0.9, 0.1, 0.1, 1.0);
 const ORG_COLOR: Color = Color::new(0.3, 0.85, 0.3, 1.0);
 const STRENGTH_COLOR: Color = Color::new(0.95, 0.7, 0.2, 1.0);
 

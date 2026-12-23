@@ -1,4 +1,5 @@
-//! A simple AI for countries the player doesn't control.
+//! A simple AI for countries the player doesn't control, which also
+//! manages the player's divisions assigned to the front.
 //!
 //! Each run, every AI country at war:
 //! 1. finds its front: own provinces next to enemy land. Fronts with enemy
@@ -7,6 +8,9 @@
 //!    rest to the nearest uncovered front province, threatened ones first;
 //! 3. lets rested front divisions push into a neighbouring enemy province
 //!    that is empty, or attack one whose defenders are clearly weaker.
+//!
+//! For the player only steps 1 and 2 run, and only for divisions the
+//! player assigned to the front: they hold the line, never attack.
 
 use std::collections::HashMap;
 
@@ -30,11 +34,28 @@ pub fn run(units: &mut Units, map: &Map, diplomacy: &Diplomacy, player: CountryI
         .filter(|&id| id != player && diplomacy.enemies(id).next().is_some())
         .collect();
     for country in countries {
-        run_country(units, map, diplomacy, country);
+        run_country(units, map, diplomacy, country, Mode::Ai);
+    }
+    if diplomacy.enemies(player).next().is_some() {
+        run_country(units, map, diplomacy, player, Mode::PlayerFront);
     }
 }
 
-fn run_country(units: &mut Units, map: &Map, diplomacy: &Diplomacy, country: CountryId) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// All the country's divisions; defends and attacks.
+    Ai,
+    /// Only divisions assigned to the front; defends only.
+    PlayerFront,
+}
+
+fn run_country(
+    units: &mut Units,
+    map: &Map,
+    diplomacy: &Diplomacy,
+    country: CountryId,
+    mode: Mode,
+) {
     let is_enemy = |c: HexCoord| {
         map.owner_at(c)
             .is_some_and(|o| diplomacy.at_war(country, o))
@@ -70,6 +91,7 @@ fn run_country(units: &mut Units, map: &Map, diplomacy: &Diplomacy, country: Cou
         .iter()
         .filter(|d| {
             d.owner == country
+                && (mode == Mode::Ai || d.on_front)
                 && !units.is_attacking(diplomacy, d)
                 && !d.path.last().is_some_and(|&dest| is_enemy(dest))
         })
@@ -112,6 +134,10 @@ fn run_country(units: &mut Units, map: &Map, diplomacy: &Diplomacy, country: Cou
         };
         let (id, _) = unassigned.swap_remove(best);
         units.order_move(map, diplomacy, id, slot);
+    }
+
+    if mode == Mode::PlayerFront {
+        return;
     }
 
     // 3. Rested divisions on the front push into enemy land.
@@ -201,6 +227,26 @@ mod tests {
         let id = units.add(b, HexCoord::new(2, 0));
         run(&mut units, &map, &diplomacy, a);
         assert!(units.get(id).unwrap().path.is_empty());
+    }
+
+    #[test]
+    fn player_front_divisions_hold_the_border() {
+        let (map, a, _, diplomacy) = setup();
+        let mut units = Units::default();
+        let front = units.add(a, HexCoord::new(0, 0));
+        let free = units.add(a, HexCoord::new(0, 0));
+        units.set_on_front(front, true);
+        // An empty enemy province next door: AI divisions would take it,
+        // player front divisions only man the border.
+        run(&mut units, &map, &diplomacy, a);
+        assert_eq!(units.get(front).unwrap().path, vec![HexCoord::new(1, 0)]);
+        assert!(units.get(free).unwrap().path.is_empty());
+
+        let mut units2 = Units::default();
+        let on_border = units2.add(a, HexCoord::new(1, 0));
+        units2.set_on_front(on_border, true);
+        run(&mut units2, &map, &diplomacy, a);
+        assert!(units2.get(on_border).unwrap().path.is_empty(), "no attack");
     }
 
     #[test]

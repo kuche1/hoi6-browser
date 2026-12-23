@@ -298,19 +298,35 @@ impl Map {
         HexCoord::new(self.width, self.height).to_world(HEX_SIZE)
     }
 
+    /// World-space hex edges between `country`'s land and land owned by a
+    /// country for which `is_enemy` is true: the front line.
+    pub fn front_edges(
+        &self,
+        country: CountryId,
+        is_enemy: impl Fn(CountryId) -> bool,
+    ) -> Vec<(Vec2, Vec2)> {
+        let mut edges = Vec::new();
+        for p in self.provinces.iter().filter(|p| p.owner == Some(country)) {
+            let center = p.coord.to_world(HEX_SIZE);
+            for (n, dir) in p.coord.neighbors().into_iter().zip(NEIGHBOR_DIRECTIONS) {
+                if self.owner_at(n).is_some_and(&is_enemy) {
+                    edges.push((
+                        hex_corner(center, dir - 30.0),
+                        hex_corner(center, dir + 30.0),
+                    ));
+                }
+            }
+        }
+        edges
+    }
+
     /// Every hex edge between two different owners (country/country or coast),
     /// computed once at load time.
     fn compute_borders(&self) -> Vec<BorderEdge> {
-        // Screen-space direction (degrees, y down) of each neighbour returned
-        // by `HexCoord::neighbors`: E, W, NW, NE, SW, SE.
-        const DIRECTIONS: [f32; 6] = [0.0, 180.0, 240.0, 300.0, 120.0, 60.0];
-        let corner =
-            |center: Vec2, deg: f32| center + Vec2::from_angle(deg.to_radians()) * HEX_SIZE;
-
         let mut edges = Vec::new();
         for p in self.provinces.iter().filter(|p| p.owner.is_some()) {
             let center = p.coord.to_world(HEX_SIZE);
-            for (n, dir) in p.coord.neighbors().into_iter().zip(DIRECTIONS) {
+            for (n, dir) in p.coord.neighbors().into_iter().zip(NEIGHBOR_DIRECTIONS) {
                 let other = self.get(n).and_then(|q| q.owner);
                 if other != p.owner {
                     // Draw each country/country edge only once.
@@ -318,8 +334,8 @@ impl Map {
                         other.is_some() && (n.row, n.col) < (p.coord.row, p.coord.col);
                     if !seen_from_other {
                         edges.push(BorderEdge {
-                            a: corner(center, dir - 30.0),
-                            b: corner(center, dir + 30.0),
+                            a: hex_corner(center, dir - 30.0),
+                            b: hex_corner(center, dir + 30.0),
                         });
                     }
                 }
@@ -381,6 +397,15 @@ impl Map {
             draw_poly_lines(pos.x, pos.y, 6, size, 90.0, 3.0, YELLOW);
         }
     }
+}
+
+/// Screen-space direction (degrees, y down) of each neighbour returned by
+/// `HexCoord::neighbors`: E, W, NW, NE, SW, SE.
+const NEIGHBOR_DIRECTIONS: [f32; 6] = [0.0, 180.0, 240.0, 300.0, 120.0, 60.0];
+
+/// Corner of a pointy-top hex at `deg` degrees from its center.
+fn hex_corner(center: Vec2, deg: f32) -> Vec2 {
+    center + Vec2::from_angle(deg.to_radians()) * HEX_SIZE
 }
 
 fn lighten(c: Color, amount: f32) -> Color {
