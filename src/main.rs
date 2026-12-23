@@ -3,6 +3,7 @@ mod clock;
 mod hex;
 mod map;
 mod ui;
+mod units;
 
 use macroquad::prelude::*;
 
@@ -11,6 +12,7 @@ use clock::{Clock, Date};
 use hex::HexCoord;
 use map::{CountryId, HEX_SIZE, Map, MapMode};
 use ui::Ui;
+use units::{DivisionId, Units};
 
 const EUROPE_MODERN: &str = include_str!("../assets/europe_modern.map");
 const START_DATE: Date = Date::new(2026, 1, 1);
@@ -46,6 +48,11 @@ async fn main() {
     let mut mode = MapMode::Political;
     let mut clock = Clock::new(START_DATE);
     let mut phase = Phase::ChooseCountry { candidate: None };
+    let mut units = Units::spawn_initial(&map);
+    let mut selected_units: Vec<DivisionId> = Vec::new();
+    // Where the right button went down, to tell a click (move order)
+    // from a drag (pan).
+    let mut right_press: Option<Vec2> = None;
 
     loop {
         ui.begin_frame();
@@ -60,8 +67,40 @@ async fn main() {
 
         if is_mouse_button_pressed(MouseButton::Left) && !ui.mouse_over() {
             selected = hovered;
-            if let Phase::ChooseCountry { candidate } = &mut phase {
-                *candidate = hovered.and_then(|c| map.owner_at(c));
+            match &mut phase {
+                Phase::ChooseCountry { candidate } => {
+                    *candidate = hovered.and_then(|c| map.owner_at(c));
+                }
+                Phase::Playing { player } => {
+                    // Click selects your divisions in that province;
+                    // shift-click adds them to the selection.
+                    let here = hovered.map_or_else(Vec::new, |c| units.owned_at(*player, c));
+                    if !is_key_down(KeyCode::LeftShift) && !is_key_down(KeyCode::RightShift) {
+                        selected_units.clear();
+                    }
+                    for id in here {
+                        if !selected_units.contains(&id) {
+                            selected_units.push(id);
+                        }
+                    }
+                }
+            }
+        }
+        if is_key_pressed(KeyCode::Escape) {
+            selected_units.clear();
+            selected = None;
+        }
+
+        // Right click (not drag) orders the selected divisions to move.
+        if is_mouse_button_pressed(MouseButton::Right) {
+            right_press = Some(mouse);
+        }
+        if is_mouse_button_released(MouseButton::Right) {
+            let was_click = right_press.take().is_some_and(|p| p.distance(mouse) < 6.0);
+            if let Some(target) = hovered.filter(|_| was_click) {
+                for &id in &selected_units {
+                    units.order_move(&map, id, target);
+                }
             }
         }
         if is_key_pressed(KeyCode::Key1) {
@@ -81,8 +120,9 @@ async fn main() {
             if is_key_pressed(KeyCode::Minus) || is_key_pressed(KeyCode::KpSubtract) {
                 clock.slower();
             }
-            // Hours that passed this frame; the simulation will run once per hour.
-            let _hours = clock.update(get_frame_time());
+            for _ in 0..clock.update(get_frame_time()) {
+                units.tick(&map);
+            }
         }
 
         let highlight = match phase {
@@ -92,7 +132,11 @@ async fn main() {
 
         clear_background(Color::from_rgba(20, 30, 45, 255));
         map.draw(&camera, mode, selected, hovered, highlight);
+        units.draw(&map, &camera, &selected_units);
         draw_info(&mut ui, &map, &phase, selected);
+        if let Phase::Playing { .. } = phase {
+            draw_selected_units(&mut ui, &map, &units, &selected_units);
+        }
         match phase {
             Phase::ChooseCountry { candidate } => {
                 if let Some(player) = draw_country_picker(&mut ui, &map, candidate) {
@@ -133,9 +177,47 @@ fn draw_info(ui: &mut Ui, map: &Map, phase: &Phase, selected: Option<HexCoord>) 
     };
     draw_text(&info, 10.0, 78.0, 20.0, LIGHTGRAY);
     draw_text(
-        "Drag: right mouse / WASD   Zoom: wheel   Map: 1/2",
+        "Pan: right drag / WASD   Zoom: wheel   Map: 1/2",
         10.0,
         106.0,
+        18.0,
+        GRAY,
+    );
+}
+
+/// Bottom-left panel describing the selected divisions and their orders.
+fn draw_selected_units(ui: &mut Ui, map: &Map, units: &Units, selected: &[DivisionId]) {
+    let divisions: Vec<_> = selected.iter().filter_map(|&id| units.get(id)).collect();
+    if divisions.is_empty() {
+        return;
+    }
+    let y = screen_height() - 84.0;
+    ui.panel(Rect::new(0.0, y, 440.0, 84.0));
+    let n = divisions.len();
+    let plural = if n == 1 { "" } else { "s" };
+    draw_text(
+        &format!("{n} division{plural} selected"),
+        10.0,
+        y + 26.0,
+        24.0,
+        WHITE,
+    );
+
+    let moving: Vec<_> = divisions.iter().filter(|d| !d.path.is_empty()).collect();
+    let status = match moving.iter().map(|d| d.hours_to_arrive(map)).max() {
+        None => "Holding position".to_owned(),
+        Some(hours) => format!(
+            "{} moving, arrive in {} days {} h",
+            moving.len(),
+            hours / 24,
+            hours % 24
+        ),
+    };
+    draw_text(&status, 10.0, y + 50.0, 20.0, LIGHTGRAY);
+    draw_text(
+        "Right click: move   Shift+click: add   Esc: deselect",
+        10.0,
+        y + 74.0,
         18.0,
         GRAY,
     );

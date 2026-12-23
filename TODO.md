@@ -4,3 +4,6 @@
 - [ ] Map selection: let the player pick which map to play (modern / 1936).
 - [x] Terrain for the real-world maps.
 - [ ] Microstates (Luxembourg, Andorra, Monaco, ...) are smaller than a hex and currently missing.
+- [ ] Feedback when a move order is impossible (e.g. a flash or a message).
+- [ ] Box selection of divisions (left drag).
+- [ ] Divisions can only move inside their own country until wars exist.

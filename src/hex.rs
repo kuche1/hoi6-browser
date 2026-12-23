@@ -40,6 +40,18 @@ impl HexCoord {
         Self::new(col, r)
     }
 
+    /// Number of hex steps between `self` and `other`.
+    pub fn distance(self, other: HexCoord) -> i32 {
+        let (aq, ar) = self.to_axial();
+        let (bq, br) = other.to_axial();
+        let (dq, dr) = (aq - bq, ar - br);
+        (dq.abs() + dr.abs() + (dq + dr).abs()) / 2
+    }
+
+    fn to_axial(self) -> (i32, i32) {
+        (self.col - (self.row - (self.row & 1)) / 2, self.row)
+    }
+
     /// The six neighbouring hexes (may lie outside the map).
     pub fn neighbors(self) -> [HexCoord; 6] {
         let odd = self.row & 1 == 1;
@@ -81,6 +93,20 @@ mod tests {
                 assert_eq!(HexCoord::from_world(h.to_world(10.0), 10.0), h);
             }
         }
+    }
+
+    #[test]
+    fn distance_matches_neighbors() {
+        let h = HexCoord::new(4, 3);
+        assert_eq!(h.distance(h), 0);
+        for n in h.neighbors() {
+            assert_eq!(h.distance(n), 1);
+            for nn in n.neighbors() {
+                assert!(h.distance(nn) <= 2);
+            }
+        }
+        assert_eq!(HexCoord::new(0, 0).distance(HexCoord::new(5, 0)), 5);
+        assert_eq!(HexCoord::new(0, 0).distance(HexCoord::new(0, 4)), 4);
     }
 
     #[test]

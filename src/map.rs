@@ -243,6 +243,17 @@ impl Map {
         &self.countries[id.0 as usize]
     }
 
+    pub fn countries(&self) -> impl Iterator<Item = (CountryId, &Country)> {
+        self.countries
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (CountryId(i as u16), c))
+    }
+
+    pub fn provinces(&self) -> &[Province] {
+        &self.provinces
+    }
+
     /// The country owning the province at `coord`, if any.
     pub fn owner_at(&self, coord: HexCoord) -> Option<CountryId> {
         self.get(coord).and_then(|p| p.owner)
