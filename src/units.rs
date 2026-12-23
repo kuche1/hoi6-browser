@@ -660,6 +660,7 @@ impl Units {
         for ((pos, _), _) in &ordered {
             sharing.entry(*pos).or_default().1 += 1;
         }
+        let mut labels = Vec::new();
         for (&(pos, owner), stack) in ordered {
             let slot = sharing.get_mut(&pos).expect("counted above");
             let (k, n) = (slot.0 as f32, slot.1 as f32);
@@ -684,7 +685,7 @@ impl Units {
                 draw_rectangle_lines(x, y, w, h, thickness, outline);
                 continue;
             }
-            draw_counter(c, w, h, color, stack.count, stack.selected);
+            labels.extend(draw_counter(c, w, h, color, stack.count, stack.selected));
             // Corner mark: orange holds the front, red attacks.
             let mark = match stack.front {
                 Front::Off => None,
@@ -700,6 +701,11 @@ impl Units {
             let org = stack.org / n / MAX_ORG;
             let strength = stack.strength / n / MAX_STRENGTH;
             draw_status_bars(c, w, h, org, strength);
+        }
+
+        // All counter numbers in one go (see `draw_counter`).
+        for (text, x, y, size) in &labels {
+            draw_text(text, *x, *y, f32::from(*size), WHITE);
         }
 
         let occ = self.occupancy();
@@ -845,7 +851,19 @@ fn counter_exit(dir: Vec2, w: f32, h: f32) -> Vec2 {
 
 /// A NATO-style infantry counter: a dark box with a country-colored
 /// strip, an infantry symbol (box with an X), and the stack size.
-fn draw_counter(center: Vec2, w: f32, h: f32, color: Color, count: usize, selected: bool) {
+/// The count isn't drawn here but returned as a label (text, x, y, size),
+/// so the caller can draw all labels together: switching between shapes
+/// and text starts a new GPU draw call each time, and the first frame
+/// needing many of them (the first zoom in) stalls while macroquad
+/// creates their buffers.
+fn draw_counter(
+    center: Vec2,
+    w: f32,
+    h: f32,
+    color: Color,
+    count: usize,
+    selected: bool,
+) -> Option<(String, f32, f32, u16)> {
     let (x, y) = (center.x - w / 2.0, center.y - h / 2.0);
     draw_rectangle(x, y, w, h, Color::new(0.12, 0.12, 0.12, 0.95));
     let strip = w * 0.14;
@@ -869,13 +887,13 @@ fn draw_counter(center: Vec2, w: f32, h: f32, color: Color, count: usize, select
         .into_iter()
         .find(|&s| f32::from(s) <= h * 1.05)
     else {
-        return;
+        return None;
     };
     let text = count.to_string();
     let dims = measure_text(&text, None, size, 1.0);
     let tx = x + w * 0.64 + (w * 0.32 - dims.width) / 2.0;
     let ty = y + (h + dims.offset_y) / 2.0 - 1.0;
-    draw_text(&text, tx, ty, f32::from(size), WHITE);
+    Some((text, tx, ty, size))
 }
 
 /// 1 -> "1st", 2 -> "2nd", 11 -> "11th", 23 -> "23rd".
