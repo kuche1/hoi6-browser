@@ -647,7 +647,7 @@ impl Units {
             }
             let color = map.country(owner).color;
             draw_counter(c, w, h, color, stack.count, stack.selected);
-            // Corner mark: red holds the front, orange attacks.
+            // Corner mark: orange holds the front, red attacks.
             let mark = match stack.front {
                 Front::Off => None,
                 Front::Hold => Some(FRONT_COLOR),
@@ -732,8 +732,8 @@ const PROGRESS_COLOR: Color = Color::new(0.2, 1.0, 0.3, 1.0);
 const PROGRESS_BACK: Color = Color::new(0.0, 0.0, 0.0, 0.7);
 const ATTACK_COLOR: Color = Color::new(1.0, 0.25, 0.2, 1.0);
 const RETREAT_COLOR: Color = WHITE;
-const FRONT_COLOR: Color = Color::new(0.9, 0.1, 0.1, 1.0);
-const OFFENSIVE_COLOR: Color = Color::new(1.0, 0.6, 0.1, 1.0);
+const FRONT_COLOR: Color = Color::new(1.0, 0.6, 0.1, 1.0);
+const OFFENSIVE_COLOR: Color = Color::new(0.9, 0.1, 0.1, 1.0);
 const ORG_COLOR: Color = Color::new(0.3, 0.85, 0.3, 1.0);
 const STRENGTH_COLOR: Color = Color::new(0.95, 0.7, 0.2, 1.0);
 
