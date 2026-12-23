@@ -102,7 +102,10 @@ async fn main() {
                     (p.y - mouse.y).abs(),
                 )
             });
-        if is_mouse_button_released(MouseButton::Left) {
+        // Released, or let go outside the window (no release event then).
+        if is_mouse_button_released(MouseButton::Left)
+            || (left_press.is_some() && !is_mouse_button_down(MouseButton::Left))
+        {
             left_press = None;
             if let (Some(rect), Phase::Playing { player }) = (drag_box, &phase) {
                 let inside: Vec<DivisionId> = units

@@ -2,7 +2,8 @@
 //! manages the player's divisions assigned to the front.
 //!
 //! Each run, every AI country at war:
-//! 1. finds its front: own provinces next to enemy land. Fronts with enemy
+//! 1. finds its front: own provinces next to enemy land (land across
+//!    shallows counts as next to it). Fronts with enemy
 //!    divisions next to them are *threatened* and want two divisions;
 //! 2. keeps divisions already on the front where they are and sends the
 //!    rest to the nearest uncovered front province, threatened ones first;
@@ -16,7 +17,7 @@ use std::collections::HashMap;
 
 use crate::diplomacy::Diplomacy;
 use crate::hex::HexCoord;
-use crate::map::{CountryId, Map};
+use crate::map::{CountryId, Map, Terrain};
 use crate::units::{DivisionId, Front, MAX_ORG, Units};
 
 /// How often the AI thinks, in game hours.
@@ -70,7 +71,9 @@ fn run_country(
     // 1. Front provinces and how many divisions each wants.
     let mut wanted: HashMap<HexCoord, usize> = HashMap::new();
     for p in map.provinces().iter().filter(|p| p.owner == Some(country)) {
-        let enemy_land = p.coord.neighbors().into_iter().filter(|&n| is_enemy(n));
+        let enemy_land = land_across(map, p.coord)
+            .into_iter()
+            .filter(|&n| is_enemy(n));
         let mut borders_enemy = false;
         let mut threatened = false;
         for n in enemy_land {
@@ -151,8 +154,7 @@ fn run_country(
         .map(|d| (d.id, d.pos, d.org))
         .collect();
     for (id, pos, org) in on_front {
-        let target = pos
-            .neighbors()
+        let target = land_across(map, pos)
             .into_iter()
             .filter(|&n| is_enemy(n))
             .map(|n| (n, enemy_org.get(&n).copied().unwrap_or(0.0)))
@@ -163,6 +165,29 @@ fn run_country(
             units.order_move(map, diplomacy, id, target);
         }
     }
+}
+
+/// Land provinces bordering `from`: its land neighbours, plus land on the
+/// other side of any chain of shallows starting next to it (divisions can
+/// walk across, so for the front that land borders `from` too).
+fn land_across(map: &Map, from: HexCoord) -> Vec<HexCoord> {
+    let is_shallows = |c: HexCoord| map.get(c).is_some_and(|p| p.terrain == Terrain::Shallows);
+    let mut land = Vec::new();
+    let mut seen = std::collections::HashSet::from([from]);
+    let mut stack = vec![from];
+    while let Some(c) = stack.pop() {
+        for n in c.neighbors() {
+            if !seen.insert(n) {
+                continue;
+            }
+            if is_shallows(n) {
+                stack.push(n);
+            } else if map.owner_at(n).is_some() {
+                land.push(n);
+            }
+        }
+    }
+    land
 }
 
 #[cfg(test)]
@@ -257,6 +282,26 @@ mod tests {
         units.set_front(id, Front::Attack);
         run(&mut units, &map, &diplomacy, a);
         assert_eq!(units.get(id).unwrap().path, vec![HexCoord::new(2, 0)]);
+    }
+
+    #[test]
+    fn fronts_and_attacks_reach_across_shallows() {
+        // AAA ~shallows~ BBB: A is at war with B across the water.
+        let text = "size 4 1\ncountry AAA 1 1 1 A\ncountry BBB 2 2 2 B\ngrid\n\
+                    AAA --- --- BBB\nterrain\npssp\n";
+        let map = Map::parse(text).unwrap();
+        let a = map.owner_at(HexCoord::new(0, 0)).unwrap();
+        let b = map.owner_at(HexCoord::new(3, 0)).unwrap();
+        let mut diplomacy = Diplomacy::default();
+        diplomacy.declare_war(a, b);
+        let mut units = Units::default();
+        let id = units.add(a, HexCoord::new(0, 0));
+        units.set_front(id, Front::Attack);
+        run(&mut units, &map, &diplomacy, a);
+        assert_eq!(
+            units.get(id).unwrap().path.last(),
+            Some(&HexCoord::new(3, 0))
+        );
     }
 
     #[test]
