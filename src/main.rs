@@ -393,9 +393,16 @@ fn draw_selection_panel(
             let hours = d.hours_to_arrive(map);
             format!("Moving {}d {}h", hours / 24, hours % 24)
         };
-        let status = format!("Org {:.0}  Str {:.0}  {orders}", d.org, d.strength);
+        let org = format!("Org {:.0}", d.org);
+        let strength = format!("Str {:.0}", d.strength);
         let rect = Rect::new(6.0, row_y, W - 12.0, ROW_H);
-        if ui.row(rect, &d.name(), &status, selection.is_selected(d.id)) {
+        let w = rect.w;
+        let columns = [
+            (w - 300.0, org.as_str()),
+            (w - 220.0, strength.as_str()),
+            (w - 140.0, orders.as_str()),
+        ];
+        if ui.row(rect, &d.name(), &columns, selection.is_selected(d.id)) {
             clicked = Some(d.id);
         }
         row_y += ROW_H + 2.0;

@@ -116,9 +116,17 @@ impl Ui {
         value
     }
 
-    /// A clickable list row: `label` on the left, `detail` on the right.
+    /// A clickable list row: `label` on the left, then `columns` of
+    /// (x offset from the row's left edge, text), each left-aligned at a
+    /// fixed position so changing text doesn't shift the others.
     /// Highlighted rows are drawn brighter. Returns whether it was clicked.
-    pub fn row(&mut self, rect: Rect, label: &str, detail: &str, highlighted: bool) -> bool {
+    pub fn row(
+        &mut self,
+        rect: Rect,
+        label: &str,
+        columns: &[(f32, &str)],
+        highlighted: bool,
+    ) -> bool {
         let hovered = rect.contains(Vec2::from(mouse_position()));
         let background = match (highlighted, hovered) {
             (true, _) => Color::new(0.35, 0.33, 0.12, 0.9),
@@ -129,14 +137,9 @@ impl Ui {
         let text_y = rect.y + rect.h / 2.0 + 6.0;
         let color = if highlighted { WHITE } else { GRAY };
         draw_text(label, rect.x + 8.0, text_y, 20.0, color);
-        let dims = measure_text(detail, None, 18, 1.0);
-        draw_text(
-            detail,
-            rect.x + rect.w - dims.width - 8.0,
-            text_y,
-            18.0,
-            color,
-        );
+        for &(x, text) in columns {
+            draw_text(text, rect.x + x, text_y, 18.0, color);
+        }
         self.areas.push(rect);
         hovered && is_mouse_button_pressed(MouseButton::Left)
     }
