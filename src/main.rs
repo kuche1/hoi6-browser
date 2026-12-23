@@ -137,7 +137,7 @@ async fn main() {
             }
             for _ in 0..clock.update(get_frame_time()) {
                 if hours_until_ai == 0 {
-                    ai::run(&mut units, &mut production, &map, &diplomacy, player);
+                    ai::run(&mut units, &map, &diplomacy, player);
                     hours_until_ai = ai::HOURS_BETWEEN_RUNS;
                 }
                 hours_until_ai -= 1;
@@ -181,7 +181,7 @@ async fn main() {
             }
             Phase::Playing { player } => {
                 draw_clock(&mut ui, &clock);
-                match draw_production(&mut ui, &production, player) {
+                match draw_production(&mut ui, &production, &units, player) {
                     Some(QueueChange::Add) => production.enqueue(player),
                     Some(QueueChange::Remove) => production.dequeue(player),
                     None => {}
@@ -321,7 +321,12 @@ enum QueueChange {
 }
 
 /// Top-right panel under the clock: industry and the training queue.
-fn draw_production(ui: &mut Ui, production: &Production, player: CountryId) -> Option<QueueChange> {
+fn draw_production(
+    ui: &mut Ui,
+    production: &Production,
+    units: &Units,
+    player: CountryId,
+) -> Option<QueueChange> {
     const W: f32 = 380.0;
     const H: f32 = 104.0;
     let x = screen_width() - W;
@@ -342,6 +347,7 @@ fn draw_production(ui: &mut Ui, production: &Production, player: CountryId) -> O
             let days = (hours / 24.0).ceil();
             format!("Training {} division(s), next in {days:.0} d", q.count)
         }
+        None if units.has_damaged(player) => "Reinforcing damaged divisions".to_owned(),
         None => "Nothing in training".to_owned(),
     };
     draw_text(&status, x + 10.0, y + 46.0, 18.0, LIGHTGRAY);

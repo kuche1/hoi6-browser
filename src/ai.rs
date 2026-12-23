@@ -13,7 +13,6 @@ use std::collections::HashMap;
 use crate::diplomacy::Diplomacy;
 use crate::hex::HexCoord;
 use crate::map::{CountryId, Map};
-use crate::production::Production;
 use crate::units::{DivisionId, MAX_ORG, Units};
 
 /// How often the AI thinks, in game hours.
@@ -24,21 +23,13 @@ const ATTACK_MIN_ORG: f32 = 0.9 * MAX_ORG;
 /// ...and only if the defenders' organization is below this share of its own.
 const ATTACK_ODDS: f32 = 0.7;
 
-pub fn run(
-    units: &mut Units,
-    production: &mut Production,
-    map: &Map,
-    diplomacy: &Diplomacy,
-    player: CountryId,
-) {
+pub fn run(units: &mut Units, map: &Map, diplomacy: &Diplomacy, player: CountryId) {
     let countries: Vec<CountryId> = map
         .countries()
         .map(|(id, _)| id)
         .filter(|&id| id != player && diplomacy.enemies(id).next().is_some())
         .collect();
     for country in countries {
-        // Keep training divisions while at war.
-        production.ensure_queued(country, 1);
         run_country(units, map, diplomacy, country);
     }
 }
@@ -171,7 +162,7 @@ mod tests {
         let (map, a, b, diplomacy) = setup();
         let mut units = Units::default();
         let id = units.add(b, HexCoord::new(5, 0));
-        run(&mut units, &mut Production::new(&map), &map, &diplomacy, a);
+        run(&mut units, &map, &diplomacy, a);
         assert_eq!(
             units.get(id).unwrap().path.last(),
             Some(&HexCoord::new(2, 0))
@@ -183,7 +174,7 @@ mod tests {
         let (map, a, b, diplomacy) = setup();
         let mut units = Units::default();
         let id = units.add(b, HexCoord::new(2, 0));
-        run(&mut units, &mut Production::new(&map), &map, &diplomacy, a);
+        run(&mut units, &map, &diplomacy, a);
         assert_eq!(units.get(id).unwrap().path, vec![HexCoord::new(1, 0)]);
     }
 
@@ -194,7 +185,7 @@ mod tests {
         let id = units.add(b, HexCoord::new(2, 0));
         for hour in 0..30 {
             if hour % HOURS_BETWEEN_RUNS == 0 {
-                run(&mut units, &mut Production::new(&map), &map, &diplomacy, a);
+                run(&mut units, &map, &diplomacy, a);
             }
             units.tick(&mut map, &diplomacy);
         }
@@ -208,7 +199,7 @@ mod tests {
         let mut units = Units::default();
         units.add(a, HexCoord::new(1, 0));
         let id = units.add(b, HexCoord::new(2, 0));
-        run(&mut units, &mut Production::new(&map), &map, &diplomacy, a);
+        run(&mut units, &map, &diplomacy, a);
         assert!(units.get(id).unwrap().path.is_empty());
     }
 
@@ -218,13 +209,7 @@ mod tests {
         let mut units = Units::default();
         let player_div = units.add(a, HexCoord::new(0, 0));
         let peaceful = units.add(b, HexCoord::new(5, 0));
-        run(
-            &mut units,
-            &mut Production::new(&map),
-            &map,
-            &Diplomacy::default(),
-            a,
-        );
+        run(&mut units, &map, &Diplomacy::default(), a);
         assert!(units.get(player_div).unwrap().path.is_empty());
         assert!(units.get(peaceful).unwrap().path.is_empty());
     }

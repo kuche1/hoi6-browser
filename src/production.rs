@@ -1,18 +1,22 @@
-//! Industry and training new divisions.
+//! Industry, training new divisions and reinforcing damaged ones.
 //!
-//! Each country's provinces produce industry every hour. It flows into
-//! the country's training queue; every `DIVISION_COST` points finishes a
-//! division, which appears at the capital. Industry with nothing queued
-//! is lost.
+//! Each country's provinces produce industry every hour, spent on:
+//! 1. the training queue, if anything is queued: every `DIVISION_COST`
+//!    points finishes a division, which appears at the capital;
+//! 2. otherwise, refilling lost strength of the country's divisions;
+//! 3. and if none are damaged either, a new division starts training.
 
 use std::collections::HashMap;
 
 use crate::hex::HexCoord;
 use crate::map::{CountryId, Map, Terrain};
-use crate::units::Units;
+use crate::units::{MAX_STRENGTH, Units};
 
 /// Industry needed to train one division.
 pub const DIVISION_COST: f32 = 2000.0;
+/// Industry per point of strength refilled: a full division's worth of
+/// strength costs as much as a new division.
+const STRENGTH_COST: f32 = DIVISION_COST / MAX_STRENGTH;
 /// Industry per day from each urban province...
 const URBAN_INDUSTRY: f32 = 10.0;
 /// ...plus this times the square root of the country's weighted rural
@@ -80,12 +84,6 @@ impl Production {
         }
     }
 
-    /// Makes sure at least `n` divisions are queued.
-    pub fn ensure_queued(&mut self, country: CountryId, n: u32) {
-        let q = self.queues.entry(country).or_default();
-        q.count = q.count.max(n);
-    }
-
     /// Hours until the division in progress is done, if any is queued.
     pub fn hours_to_next(&self, country: CountryId) -> Option<f32> {
         let q = self.queue(country);
@@ -96,11 +94,22 @@ impl Production {
     /// One hour of production for every country.
     pub fn tick(&mut self, map: &Map, units: &mut Units) {
         self.industry = industry_per_day(map);
-        for (&country, q) in &mut self.queues {
-            if q.count == 0 {
+        for (id, _) in map.countries() {
+            let per_hour = self.industry[id.index()] / 24.0;
+            if per_hour <= 0.0 {
                 continue;
             }
-            q.progress += self.industry.get(country.index()).copied().unwrap_or(0.0) / 24.0;
+            let q = self.queues.entry(id).or_default();
+            if q.count == 0 {
+                if units.has_damaged(id) {
+                    units.reinforce(id, per_hour / STRENGTH_COST);
+                    continue;
+                }
+                // Army at full strength: put the industry into a new division.
+                q.count = 1;
+            }
+            let country = id;
+            q.progress += per_hour;
             if q.progress < DIVISION_COST {
                 continue;
             }
@@ -242,15 +251,52 @@ puppp
     }
 
     #[test]
-    fn nothing_trained_without_a_queue() {
+    fn idle_industry_starts_a_division() {
         let (map, a, _) = setup();
         let mut p = Production::new(&map);
         let mut units = Units::default();
-        for _ in 0..24 * 365 {
+        p.tick(&map, &mut units);
+        assert_eq!(p.queue(a).count, 1);
+        assert!(p.queue(a).progress > 0.0);
+    }
+
+    #[test]
+    fn idle_industry_reinforces_before_training() {
+        let (map, a, _) = setup();
+        let mut p = Production::new(&map);
+        let mut units = Units::default();
+        let id = units.add(a, HexCoord::new(0, 0));
+        units.damage_for_test(id, 10.0);
+        p.tick(&map, &mut units);
+        assert_eq!(p.queue(a).count, 0, "no training while reinforcing");
+        let per_hour_points = p.industry(a) / 24.0 / STRENGTH_COST;
+        let strength = units.get(id).unwrap().strength;
+        assert!(
+            (strength - (90.0 + per_hour_points)).abs() < 1e-3,
+            "{strength}"
+        );
+
+        // Once full again, the next hour starts a new division.
+        let hours = (10.0 / per_hour_points).ceil() as u32;
+        for _ in 0..hours {
             p.tick(&map, &mut units);
         }
-        assert_eq!(units.iter().count(), 0);
-        assert_eq!(p.queue(a).progress, 0.0);
+        assert_eq!(units.get(id).unwrap().strength, MAX_STRENGTH);
+        p.tick(&map, &mut units);
+        assert_eq!(p.queue(a).count, 1);
+    }
+
+    #[test]
+    fn queued_training_comes_before_reinforcing() {
+        let (map, a, _) = setup();
+        let mut p = Production::new(&map);
+        let mut units = Units::default();
+        let id = units.add(a, HexCoord::new(0, 0));
+        units.damage_for_test(id, 10.0);
+        p.enqueue(a);
+        p.tick(&map, &mut units);
+        assert_eq!(units.get(id).unwrap().strength, 90.0);
+        assert!(p.queue(a).progress > 0.0);
     }
 
     #[test]

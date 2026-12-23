@@ -197,6 +197,47 @@ impl Units {
         }
     }
 
+    #[cfg(test)]
+    pub fn damage_for_test(&mut self, id: DivisionId, strength: f32) {
+        if let Some(d) = self.divisions.iter_mut().find(|d| d.id == id) {
+            d.strength -= strength;
+        }
+    }
+
+    /// Whether any division of `country` is below full strength.
+    pub fn has_damaged(&self, country: CountryId) -> bool {
+        self.divisions
+            .iter()
+            .any(|d| d.owner == country && d.strength < MAX_STRENGTH)
+    }
+
+    /// Spreads `points` of strength evenly over `country`'s damaged
+    /// divisions, never above full strength. Returns the points used.
+    pub fn reinforce(&mut self, country: CountryId, points: f32) -> f32 {
+        let mut left = points;
+        // A few passes, so what a nearly-full division can't take goes
+        // to the others.
+        for _ in 0..4 {
+            let damaged: Vec<usize> = (0..self.divisions.len())
+                .filter(|&i| {
+                    let d = &self.divisions[i];
+                    d.owner == country && d.strength < MAX_STRENGTH
+                })
+                .collect();
+            if damaged.is_empty() || left <= 0.0 {
+                break;
+            }
+            let share = left / damaged.len() as f32;
+            for i in damaged {
+                let d = &mut self.divisions[i];
+                let add = share.min(MAX_STRENGTH - d.strength);
+                d.strength += add;
+                left -= add;
+            }
+        }
+        points - left
+    }
+
     /// Removes every division of `country` (e.g. when it is defeated).
     pub fn remove_country(&mut self, country: CountryId) {
         self.divisions.retain(|d| d.owner != country);
@@ -222,6 +263,44 @@ impl Units {
         true
     }
 
+    /// Indices of the divisions in each province, for fast lookups.
+    fn occupancy(&self) -> HashMap<HexCoord, Vec<usize>> {
+        let mut occ: HashMap<HexCoord, Vec<usize>> = HashMap::new();
+        for (i, d) in self.divisions.iter().enumerate() {
+            occ.entry(d.pos).or_default().push(i);
+        }
+        occ
+    }
+
+    /// Indices of divisions in `coord` that are at war with `country`.
+    fn enemies_in<'a>(
+        &'a self,
+        occ: &'a HashMap<HexCoord, Vec<usize>>,
+        diplomacy: &'a Diplomacy,
+        country: CountryId,
+        coord: HexCoord,
+    ) -> impl Iterator<Item = usize> + 'a {
+        occ.get(&coord)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(move |&i| diplomacy.at_war(country, self.divisions[i].owner))
+    }
+
+    /// Like [`Self::is_attacking`], using a precomputed occupancy.
+    fn attacking_in(
+        &self,
+        occ: &HashMap<HexCoord, Vec<usize>>,
+        diplomacy: &Diplomacy,
+        d: &Division,
+    ) -> bool {
+        d.path.first().is_some_and(|&next| {
+            self.enemies_in(occ, diplomacy, d.owner, next)
+                .next()
+                .is_some()
+        })
+    }
+
     /// Whether a division of a country at war with `country` is in `coord`.
     fn enemy_at(&self, diplomacy: &Diplomacy, country: CountryId, coord: HexCoord) -> bool {
         self.divisions
@@ -241,22 +320,25 @@ impl Units {
     pub fn tick(&mut self, map: &mut Map, diplomacy: &Diplomacy) {
         let n = self.divisions.len();
         let mut in_combat = vec![false; n];
+        // Positions at the start of the hour; battles and movement are
+        // decided from these.
+        let occ = self.occupancy();
+        let attacking: Vec<bool> = self
+            .divisions
+            .iter()
+            .map(|d| self.attacking_in(&occ, diplomacy, d))
+            .collect();
 
         // Battles: one per province that someone is attacking into.
         let mut battles: HashMap<HexCoord, Vec<usize>> = HashMap::new();
         for (i, d) in self.divisions.iter().enumerate() {
-            if d.org > 0.0 && self.is_attacking(diplomacy, d) {
+            if d.org > 0.0 && attacking[i] {
                 battles.entry(d.path[0]).or_default().push(i);
             }
         }
         for (&target, attackers) in &battles {
             let side = self.divisions[attackers[0]].owner;
-            let defenders: Vec<usize> = (0..n)
-                .filter(|&i| {
-                    let d = &self.divisions[i];
-                    d.pos == target && diplomacy.at_war(side, d.owner)
-                })
-                .collect();
+            let defenders: Vec<usize> = self.enemies_in(&occ, diplomacy, side, target).collect();
             let power = |idx: &[usize], per: f32| -> f32 {
                 idx.iter()
                     .map(|&i| per * self.divisions[i].strength / MAX_STRENGTH)
@@ -280,7 +362,7 @@ impl Units {
             if !in_combat[i] || self.divisions[i].org > 0.0 {
                 continue;
             }
-            if self.is_attacking(diplomacy, &self.divisions[i]) {
+            if attacking[i] {
                 let d = &mut self.divisions[i];
                 d.path.clear();
                 d.progress = 0;
@@ -300,7 +382,7 @@ impl Units {
 
         // Movement for everyone not fighting.
         for i in 0..n {
-            if in_combat[i] || self.is_attacking(diplomacy, &self.divisions[i]) {
+            if in_combat[i] || attacking[i] {
                 continue;
             }
             let d = &mut self.divisions[i];
@@ -398,6 +480,7 @@ impl Units {
             draw_status_bars(c, w, h, org, strength);
         }
 
+        let occ = self.occupancy();
         // Every moving division: an arrow from its counter to the next
         // province that fills up as the division gets there. Drawn on top,
         // since counters cover most of the gap between neighbouring hexes.
@@ -407,14 +490,12 @@ impl Units {
             };
             let (from, to) = (to_screen(d.pos), to_screen(next));
             let start = from + counter_exit(to - from, w, h);
-            if self.is_attacking(diplomacy, d) {
+            let defenders: Vec<f32> = self
+                .enemies_in(&occ, diplomacy, d.owner, next)
+                .map(|i| self.divisions[i].org)
+                .collect();
+            if !defenders.is_empty() {
                 // Fill shows how worn down the defenders are.
-                let defenders: Vec<f32> = self
-                    .divisions
-                    .iter()
-                    .filter(|e| e.pos == next && diplomacy.at_war(d.owner, e.owner))
-                    .map(|e| e.org)
-                    .collect();
                 let avg = defenders.iter().sum::<f32>() / defenders.len() as f32;
                 draw_arrow(start, to, 1.0 - avg / MAX_ORG, ATTACK_COLOR);
             } else if let Some(fraction) = d.step_fraction(map) {

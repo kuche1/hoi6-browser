@@ -8,7 +8,7 @@
 - [ ] Box selection of divisions (left drag).
 - [ ] AI: other countries don't move, attack or declare war yet.
 - [ ] Peace deals; occupied provinces currently just change owner.
-- [ ] Reinforcement: lost strength never comes back.
+- [x] Reinforcement: lost strength never comes back.
 - [ ] Retreats are instant; they should take time like a move.
 - [ ] Countries with islands (e.g. Denmark) can't be fully conquered: no naval movement.
 - [ ] No game-over screen when the player loses all their land.
