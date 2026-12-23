@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use crate::hex::HexCoord;
 use crate::map::{CountryId, Map, Terrain};
-use crate::units::{MAX_STRENGTH, Units};
+use crate::units::{Front, MAX_STRENGTH, Units};
 
 /// Industry needed to train one division.
 pub const DIVISION_COST: f32 = 2000.0;
@@ -41,6 +41,8 @@ pub struct Production {
     progress: HashMap<CountryId, f32>,
     /// Share of industry (0..=1) each country spends on reinforcement.
     reinforce_share: HashMap<CountryId, f32>,
+    /// Front assignment of each country's newly trained divisions.
+    new_front: HashMap<CountryId, Front>,
     capitals: HashMap<CountryId, HexCoord>,
     /// Industry per day of each country, indexed like `Map::countries`.
     industry: Vec<f32>,
@@ -55,6 +57,7 @@ impl Production {
         Self {
             progress: HashMap::new(),
             reinforce_share: HashMap::new(),
+            new_front: HashMap::new(),
             capitals,
             industry: industry_per_day(map),
         }
@@ -78,6 +81,15 @@ impl Production {
 
     pub fn set_reinforce_share(&mut self, country: CountryId, share: f32) {
         self.reinforce_share.insert(country, share.clamp(0.0, 1.0));
+    }
+
+    /// Front newly trained divisions of `country` join (holding by default).
+    pub fn new_front(&self, country: CountryId) -> Front {
+        self.new_front.get(&country).copied().unwrap_or(Front::Hold)
+    }
+
+    pub fn set_new_front(&mut self, country: CountryId, front: Front) {
+        self.new_front.insert(country, front);
     }
 
     /// Puts captured equipment no division could use (in strength points)
@@ -118,7 +130,9 @@ impl Production {
             }
             match deploy_site(map, self.capitals.get(&id).copied(), id) {
                 Some(at) => {
-                    units.add(id, at);
+                    let new = units.add(id, at);
+                    let front = self.new_front.get(&id).copied().unwrap_or(Front::Hold);
+                    units.set_front(new, front);
                     *progress -= DIVISION_COST;
                 }
                 // No land left: nothing can be trained.
@@ -200,7 +214,6 @@ fn deploy_site(map: &Map, capital: Option<HexCoord>, country: CountryId) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::units::Front;
 
     /// AAA: one city and three plains; BBB: one plains.
     const TEST_MAP: &str = "size 5 1
@@ -279,6 +292,17 @@ puppp
         p.set_reinforce_share(a, 1.0);
         p.tick(&map, &mut units);
         assert!((p.progress(a) - p.industry(a) / 24.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn new_divisions_join_the_chosen_front() {
+        let (map, a, _) = setup();
+        let mut p = Production::new(&map);
+        let mut units = Units::default();
+        p.set_new_front(a, Front::Attack);
+        p.add_captured(a, MAX_STRENGTH);
+        p.tick(&map, &mut units);
+        assert_eq!(units.iter().next().unwrap().front, Front::Attack);
     }
 
     #[test]

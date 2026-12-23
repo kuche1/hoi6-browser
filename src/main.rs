@@ -248,9 +248,7 @@ async fn main() {
             }
             Phase::Playing { player } => {
                 draw_clock(&mut ui, &clock);
-                if let Some(share) = draw_production(&mut ui, &production, &units, player) {
-                    production.set_reinforce_share(player, share);
-                }
+                draw_production(&mut ui, &mut production, &units, player);
             }
         }
 
@@ -416,16 +414,11 @@ fn draw_selection_panel(
     clicked
 }
 
-/// Top-right panel under the clock: industry, training progress and the
-/// reinforce/train slider. Returns the new reinforce share if changed.
-fn draw_production(
-    ui: &mut Ui,
-    production: &Production,
-    units: &Units,
-    player: CountryId,
-) -> Option<f32> {
+/// Top-right panel under the clock: industry, training progress, the
+/// reinforce/train slider and which front new divisions join.
+fn draw_production(ui: &mut Ui, production: &mut Production, units: &Units, player: CountryId) {
     const W: f32 = 380.0;
-    const H: f32 = 108.0;
+    const H: f32 = 144.0;
     let x = screen_width() - W;
     let y = 92.0;
     ui.panel(Rect::new(x, y, W, H));
@@ -474,7 +467,24 @@ fn draw_production(
         Rect::new(x + 14.0, y + 90.0, W - 28.0, 6.0),
         share,
     );
-    (new_share != share).then_some(new_share)
+    if new_share != share {
+        production.set_reinforce_share(player, new_share);
+    }
+
+    // Which front newly trained divisions join; click to switch.
+    let front = production.new_front(player);
+    let label = match front {
+        Front::Attack => "New divisions: attack front",
+        _ => "New divisions: hold front",
+    };
+    if ui.button(Rect::new(x + 10.0, y + 108.0, W - 20.0, 28.0), label) {
+        let other = if front == Front::Attack {
+            Front::Hold
+        } else {
+            Front::Attack
+        };
+        production.set_new_front(player, other);
+    }
 }
 
 /// Bottom-center panel about another country. Returns true when the
