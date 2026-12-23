@@ -111,6 +111,16 @@ impl Clock {
         }
     }
 
+    /// Game hours that pass per real second at the current speed.
+    pub fn hours_per_second(&self) -> f32 {
+        HOURS_PER_SECOND[usize::from(self.speed - 1)]
+    }
+
+    /// Real seconds one game day takes at the current speed.
+    pub fn seconds_per_day(&self) -> f32 {
+        24.0 / self.hours_per_second()
+    }
+
     pub fn toggle_pause(&mut self) {
         self.paused = !self.paused;
     }
@@ -129,7 +139,7 @@ impl Clock {
         if self.paused {
             return 0;
         }
-        self.pending += dt * HOURS_PER_SECOND[usize::from(self.speed - 1)];
+        self.pending += dt * self.hours_per_second();
         let ticks = (self.pending as u32).min(MAX_TICKS_PER_FRAME);
         self.pending = (self.pending - ticks as f32).min(1.0);
         for _ in 0..ticks {
@@ -191,6 +201,17 @@ mod tests {
             c.faster();
         }
         assert_eq!(c.speed, 5);
+    }
+
+    #[test]
+    fn day_lengths_per_speed() {
+        let mut c = Clock::new(Date::new(2026, 1, 1));
+        let mut got = Vec::new();
+        for _ in 0..5 {
+            got.push(c.seconds_per_day());
+            c.faster();
+        }
+        assert_eq!(got, [6.0, 3.0, 1.5, 0.75, 0.25]);
     }
 
     #[test]

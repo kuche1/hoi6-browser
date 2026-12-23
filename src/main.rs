@@ -328,7 +328,7 @@ fn draw_production(
     const W: f32 = 380.0;
     const H: f32 = 108.0;
     let x = screen_width() - W;
-    let y = 70.0;
+    let y = 92.0;
     ui.panel(Rect::new(x, y, W, H));
     let industry = production.industry(player);
     draw_text(
@@ -449,7 +449,7 @@ fn draw_country_picker(ui: &mut Ui, map: &Map, candidate: Option<CountryId>) -> 
 fn draw_clock(ui: &mut Ui, clock: &Clock) {
     const W: f32 = 380.0;
     let x = screen_width() - W;
-    ui.panel(Rect::new(x, 0.0, W, 64.0));
+    ui.panel(Rect::new(x, 0.0, W, 86.0));
     draw_text(&clock.date.to_string(), x + 10.0, 26.0, 24.0, WHITE);
 
     // Fixed positions, so pausing doesn't shift the speed text.
@@ -459,5 +459,15 @@ fn draw_clock(ui: &mut Ui, clock: &Clock) {
     if clock.paused {
         draw_text("PAUSED", x + 160.0, 52.0, 20.0, ORANGE);
     }
-    draw_text("Space / + / -", x + W - 110.0, 52.0, 16.0, GRAY);
+    // How fast time runs, in real seconds per game day.
+    let rate = format!("1 day = {} s", trim_number(clock.seconds_per_day()));
+    draw_text(&rate, x + 10.0, 76.0, 18.0, LIGHTGRAY);
+    draw_text("Space / + / -", x + W - 110.0, 76.0, 16.0, GRAY);
+}
+
+/// Formats a number with up to two decimals and no trailing zeros:
+/// 6 -> "6", 1.5 -> "1.5", 0.25 -> "0.25".
+fn trim_number(n: f32) -> String {
+    let s = format!("{n:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
