@@ -105,12 +105,12 @@ fn draw_clock(clock: &Clock) {
     draw_rectangle(x, 0.0, W, 64.0, Color::from_rgba(0, 0, 0, 160));
     draw_text(&clock.date.to_string(), x + 10.0, 26.0, 24.0, WHITE);
 
+    // Fixed positions, so pausing doesn't shift the speed text.
     let speed = format!("Speed {}  {}", clock.speed, ">".repeat(clock.speed.into()));
-    let (status, color) = if clock.paused {
-        (format!("PAUSED  {speed}"), ORANGE)
-    } else {
-        (speed, GREEN)
-    };
-    draw_text(&status, x + 10.0, 52.0, 20.0, color);
+    let color = if clock.paused { ORANGE } else { GREEN };
+    draw_text(&speed, x + 10.0, 52.0, 20.0, color);
+    if clock.paused {
+        draw_text("PAUSED", x + 160.0, 52.0, 20.0, ORANGE);
+    }
     draw_text("Space / + / -", x + W - 110.0, 52.0, 16.0, GRAY);
 }
