@@ -229,11 +229,11 @@ fn draw_info(
             .collect(),
         Phase::ChooseCountry { .. } => Vec::new(),
     };
-    let h = if enemies.is_empty() { 118.0 } else { 146.0 };
+    let h = if enemies.is_empty() { 90.0 } else { 118.0 };
     ui.panel(Rect::new(0.0, 0.0, 440.0, h));
     if !enemies.is_empty() {
         let text = format!("At war with: {}", enemies.join(", "));
-        draw_text(&text, 10.0, 134.0, 18.0, Color::new(1.0, 0.4, 0.35, 1.0));
+        draw_text(&text, 10.0, 106.0, 18.0, Color::new(1.0, 0.4, 0.35, 1.0));
     }
     draw_text(&format!("FPS: {}", get_fps()), 10.0, 22.0, 20.0, GRAY);
 
@@ -249,21 +249,37 @@ fn draw_info(
         }
     }
 
-    let info = match selected.and_then(|c| map.get(c)) {
-        Some(p) => {
-            let owner = p.owner.map_or("Sea", |id| map.country(id).name.as_str());
-            format!("{owner} - {}", p.terrain.name())
-        }
-        None => "Click a province".to_owned(),
-    };
-    draw_text(&info, 10.0, 78.0, 20.0, LIGHTGRAY);
     draw_text(
         "Pan: right drag / arrows   Zoom: wheel   Map: 1/2",
         10.0,
-        106.0,
+        78.0,
         18.0,
         GRAY,
     );
+
+    if let Some(p) = selected.and_then(|c| map.get(c)) {
+        draw_province_panel(ui, map, p);
+    }
+}
+
+/// Bottom-right panel about the selected province: terrain and owner.
+fn draw_province_panel(ui: &mut Ui, map: &Map, p: &map::Province) {
+    const W: f32 = 260.0;
+    const H: f32 = 66.0;
+    let (x, y) = (screen_width() - W, screen_height() - H);
+    ui.panel(Rect::new(x, y, W, H));
+    draw_text(p.terrain.name(), x + 10.0, y + 26.0, 22.0, WHITE);
+    match p.owner {
+        Some(id) => {
+            let c = map.country(id);
+            draw_rectangle(x + 10.0, y + 38.0, 16.0, 16.0, c.color);
+            draw_rectangle_lines(x + 10.0, y + 38.0, 16.0, 16.0, 1.0, WHITE);
+            draw_text(&c.name, x + 34.0, y + 52.0, 18.0, LIGHTGRAY);
+        }
+        None => {
+            draw_text("Open sea", x + 10.0, y + 52.0, 18.0, LIGHTGRAY);
+        }
+    }
 }
 
 /// The player's borders with countries they are at war with, in red.
