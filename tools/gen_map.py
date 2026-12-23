@@ -65,17 +65,14 @@ Y_MIN, Y_MAX = -0.33, 0.36
 
 SQRT_3 = math.sqrt(3.0)
 
-# Natural Earth MAPCOLOR9 (1..9) picks colors so that neighbours differ.
+# Country colors: muted, well-spread hues at two lightness levels. Each
+# country gets one its neighbours don't have (see `assign_colors`).
 PALETTE = [
-    (196, 120, 110),
-    (110, 150, 196),
-    (200, 180, 100),
-    (130, 180, 120),
-    (170, 120, 180),
-    (210, 150, 90),
-    (110, 170, 170),
-    (180, 160, 140),
-    (150, 110, 130),
+    (196, 120, 110), (110, 150, 196), (200, 180, 100), (130, 180, 120),
+    (170, 120, 180), (210, 150, 90), (110, 170, 170), (180, 160, 140),
+    (150, 110, 130), (225, 160, 160), (150, 185, 225), (165, 145, 90),
+    (90, 140, 100), (200, 165, 215), (230, 195, 135), (80, 135, 140),
+    (140, 120, 100), (215, 130, 165), (160, 200, 150), (120, 110, 170),
 ]
 
 
@@ -129,7 +126,7 @@ def load_countries(path):
         lons = [p[0] for poly in polygons for p in poly[0]]
         lats = [p[1] for poly in polygons for p in poly[0]]
         bbox = (min(lons), min(lats), max(lons), max(lats))
-        color = PALETTE[(int(props["MAPCOLOR9"]) - 1) % len(PALETTE)]
+        color = PALETTE[0]  # replaced by assign_colors
         countries.append((props["ADM0_A3"], props["NAME"], color, polygons, bbox))
     return countries
 
@@ -145,6 +142,48 @@ def country_at(countries, lon, lat):
             ):
                 return tag
     return None
+
+
+def assign_colors(grid):
+    """Picks a color per country from PALETTE: never one a neighbouring
+    country has, and among the rest the one whose other users are farthest
+    away, so equal colors are rare and spread out. Big countries first."""
+    cells = {}
+    neighbours = {}
+    for row, line in enumerate(grid):
+        for col, tag in enumerate(line):
+            if tag == "---":
+                continue
+            cells.setdefault(tag, []).append((col, row))
+            # odd-r offset neighbours (odd rows are shifted right)
+            if row % 2 == 0:
+                deltas = [(1, 0), (-1, 0), (-1, -1), (0, -1), (-1, 1), (0, 1)]
+            else:
+                deltas = [(1, 0), (-1, 0), (0, -1), (1, -1), (0, 1), (1, 1)]
+            for dc, dr in deltas:
+                c, r = col + dc, row + dr
+                if 0 <= r < len(grid) and 0 <= c < len(line):
+                    other = grid[r][c]
+                    if other not in ("---", tag):
+                        neighbours.setdefault(tag, set()).add(other)
+    centers = {
+        tag: (sum(c for c, _ in cs) / len(cs), sum(r for _, r in cs) / len(cs))
+        for tag, cs in cells.items()
+    }
+    colors = {}
+    for tag in sorted(cells, key=lambda t: (-len(cells[t]), t)):
+        taken = {colors[n] for n in neighbours.get(tag, ()) if n in colors}
+        best, best_score = None, -1.0
+        for color in PALETTE:
+            if color in taken:
+                continue
+            same = [centers[t] for t, c in colors.items() if c == color]
+            cx, cy = centers[tag]
+            score = min((math.hypot(cx - x, cy - y) for x, y in same), default=1e9)
+            if score > best_score:
+                best, best_score = color, score
+        colors[tag] = best or PALETTE[0]
+    return colors
 
 
 def download(url, path):
@@ -284,8 +323,10 @@ def main():
         out.write("#   land cover: NASA GIBS, MODIS MCD12Q1 IGBP land cover 2024\n")
         out.write("#   elevation: AWS Terrain Tiles / Mapzen (SRTM, GMTED2010, ETOPO1 and others)\n")
         out.write(f"size {COLS} {rows}\n")
-        for tag, name, (r, g, b), _polys, _bbox in sorted(countries):
+        colors = assign_colors(grid)
+        for tag, name, _color, _polys, _bbox in sorted(countries):
             if tag in used:
+                r, g, b = colors[tag]
                 out.write(f"country {tag} {r} {g} {b} {name}\n")
         out.write("grid\n")
         for line in grid:

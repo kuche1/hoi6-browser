@@ -3,66 +3,66 @@
 #   land cover: NASA GIBS, MODIS MCD12Q1 IGBP land cover 2024
 #   elevation: AWS Terrain Tiles / Mapzen (SRTM, GMTED2010, ETOPO1 and others)
 size 110 84
-country ALB 196 120 110 Albania
-country ARM 110 150 196 Armenia
-country AUT 200 180 100 Austria
-country AZE 170 120 180 Azerbaijan
-country BEL 196 120 110 Belgium
-country BGR 196 120 110 Bulgaria
-country BIH 196 120 110 Bosnia and Herz.
-country BLR 170 120 180 Belarus
-country CHE 110 170 170 Switzerland
-country CYP 200 180 100 Cyprus
-country CZE 110 150 196 Czechia
-country DEU 170 120 180 Germany
-country DNK 200 180 100 Denmark
-country DZA 210 150 90 Algeria
-country ESP 170 120 180 Spain
-country EST 196 120 110 Estonia
-country FIN 130 180 120 Finland
-country FRA 150 110 130 France
-country GBR 210 150 90 United Kingdom
-country GEO 200 180 100 Georgia
+country ALB 110 170 170 Albania
+country ARM 80 135 140 Armenia
+country AUT 150 110 130 Austria
+country AZE 160 200 150 Azerbaijan
+country BEL 90 140 100 Belgium
+country BGR 90 140 100 Bulgaria
+country BIH 160 200 150 Bosnia and Herz.
+country BLR 120 110 170 Belarus
+country CHE 170 120 180 Switzerland
+country CYP 180 160 140 Cyprus
+country CZE 230 195 135 Czechia
+country DEU 150 185 225 Germany
+country DNK 225 160 160 Denmark
+country DZA 225 160 160 Algeria
+country ESP 110 170 170 Spain
+country EST 110 150 196 Estonia
+country FIN 165 145 90 Finland
+country FRA 210 150 90 France
+country GBR 160 200 150 United Kingdom
+country GEO 210 150 90 Georgia
 country GRC 110 150 196 Greece
-country GRL 200 180 100 Greenland
-country HRV 170 120 180 Croatia
-country HUN 196 120 110 Hungary
-country IRL 110 150 196 Ireland
+country GRL 80 135 140 Greenland
+country HRV 180 160 140 Croatia
+country HUN 215 130 165 Hungary
+country IRL 200 180 100 Ireland
 country IRN 130 180 120 Iran
-country IRQ 200 180 100 Iraq
-country ISL 130 180 120 Iceland
-country ISR 170 120 180 Israel
-country ITA 180 160 140 Italy
-country JOR 130 180 120 Jordan
-country KAZ 210 150 90 Kazakhstan
-country KOS 200 180 100 Kosovo
-country KWT 110 150 196 Kuwait
-country LBN 130 180 120 Lebanon
-country LTU 200 180 100 Lithuania
-country LUX 200 180 100 Luxembourg
-country LVA 210 150 90 Latvia
-country MAR 200 180 100 Morocco
-country MDA 130 180 120 Moldova
-country MKD 110 170 170 North Macedonia
-country MNE 130 180 120 Montenegro
-country NLD 110 150 196 Netherlands
-country NOR 180 160 140 Norway
-country POL 196 120 110 Poland
-country PRT 196 120 110 Portugal
+country IRQ 150 110 130 Iraq
+country ISL 215 130 165 Iceland
+country ISR 200 165 215 Israel
+country ITA 80 135 140 Italy
+country JOR 150 185 225 Jordan
+country KAZ 110 150 196 Kazakhstan
+country KOS 210 150 90 Kosovo
+country KWT 120 110 170 Kuwait
+country LBN 196 120 110 Lebanon
+country LTU 130 180 120 Lithuania
+country LUX 110 150 196 Luxembourg
+country LVA 110 170 170 Latvia
+country MAR 230 195 135 Morocco
+country MDA 225 160 160 Moldova
+country MKD 130 180 120 North Macedonia
+country MNE 120 110 170 Montenegro
+country NLD 140 120 100 Netherlands
+country NOR 90 140 100 Norway
+country POL 200 165 215 Poland
+country PRT 130 180 120 Portugal
 country PSX 170 120 180 Palestine
-country ROU 200 180 100 Romania
-country RUS 110 170 170 Russia
-country SAU 210 150 90 Saudi Arabia
-country SRB 110 150 196 Serbia
-country SVK 130 180 120 Slovakia
-country SVN 110 150 196 Slovenia
-country SWE 110 150 196 Sweden
-country SYR 110 150 196 Syria
-country TKM 196 120 110 Turkmenistan
-country TUN 200 180 100 Tunisia
-country TUR 180 160 140 Turkey
-country UKR 210 150 90 Ukraine
-country UZB 170 120 180 Uzbekistan
+country ROU 140 120 100 Romania
+country RUS 196 120 110 Russia
+country SAU 215 130 165 Saudi Arabia
+country SRB 165 145 90 Serbia
+country SVK 196 120 110 Slovakia
+country SVN 200 180 100 Slovenia
+country SWE 180 160 140 Sweden
+country SYR 230 195 135 Syria
+country TKM 110 170 170 Turkmenistan
+country TUN 196 120 110 Tunisia
+country TUR 200 180 100 Turkey
+country UKR 170 120 180 Ukraine
+country UZB 225 160 160 Uzbekistan
 grid
 --- --- --- --- --- --- GRL GRL GRL GRL --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- RUS --- RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS
 --- --- --- --- --- GRL GRL GRL GRL --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- --- RUS RUS --- --- --- RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS RUS
