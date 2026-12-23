@@ -174,7 +174,11 @@ async fn main() {
         if let Phase::Playing { player } = phase {
             draw_front_line(&map, &diplomacy, &camera, player);
         }
-        units.draw(&map, &diplomacy, &camera, selection.selected());
+        let player = match phase {
+            Phase::Playing { player } => Some(player),
+            Phase::ChooseCountry { .. } => None,
+        };
+        units.draw(&map, &diplomacy, &camera, selection.selected(), player);
         draw_info(&mut ui, &map, &diplomacy, &phase, selected);
         if let Phase::Playing { player } = phase {
             if let Some(id) = draw_selection_panel(&mut ui, &map, &diplomacy, &units, &selection) {

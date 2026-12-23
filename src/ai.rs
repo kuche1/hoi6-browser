@@ -237,6 +237,7 @@ mod tests {
         let front = units.add(a, HexCoord::new(0, 0));
         let free = units.add(a, HexCoord::new(0, 0));
         units.set_on_front(front, true);
+        units.set_on_front(free, false);
         // An empty enemy province next door: AI divisions would take it,
         // player front divisions only man the border.
         run(&mut units, &map, &diplomacy, a);

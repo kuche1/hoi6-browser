@@ -245,6 +245,7 @@ puppp
         assert_eq!(spawned.len(), 1);
         assert_eq!(spawned[0].owner, a);
         assert_eq!(spawned[0].pos, HexCoord::new(1, 0));
+        assert!(spawned[0].on_front, "new divisions join the front");
         p.tick(&map, &mut units);
         assert!(p.progress(a) > 0.0, "next division already started");
     }

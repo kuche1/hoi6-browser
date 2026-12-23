@@ -10,6 +10,6 @@
 - [ ] Peace deals; occupied provinces currently just change owner.
 - [x] Reinforcement: lost strength never comes back.
 - [x] Retreats are instant; they should take time like a move.
-- [ ] Tune retreats vs. overrun: retreats are only 25% faster than a move and attackers follow up from scratch, so it's mostly terrain that decides whether a retreat is overrun. Also, a broken division with no safe tile behind it is destroyed even if it isn't really surrounded.
+- [ ] Retreats: a broken division with no safe tile behind it is destroyed even if it isn't really surrounded.
 - [ ] Countries with islands (e.g. Denmark) can't be fully conquered: no naval movement.
 - [ ] No game-over screen when the player loses all their land.
