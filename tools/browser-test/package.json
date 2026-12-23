@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "puppeteer-core": "^26.3.0"
+  }
+}

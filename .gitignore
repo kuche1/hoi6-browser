@@ -1,3 +1,4 @@
 /target
 web/hoi6-browser.wasm
 data/
+node_modules/
