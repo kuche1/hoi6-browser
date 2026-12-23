@@ -7,8 +7,9 @@
 //!    divisions next to them are *threatened* and want two divisions;
 //! 2. keeps divisions already on the front where they are and sends the
 //!    rest to the nearest uncovered front province, threatened ones first;
-//! 3. lets rested front divisions push into a neighbouring enemy province
-//!    that is empty, or attack one whose defenders are clearly weaker.
+//! 3. lets rested front divisions push into neighbouring enemy provinces:
+//!    one into each empty one, and together into a defended one when
+//!    their combined organization clearly outmatches the defenders'.
 //!
 //! For the player only divisions assigned to the front take part: those
 //! holding it get steps 1 and 2, those on an attacking front step 3 too.
@@ -25,8 +26,9 @@ pub const HOURS_BETWEEN_RUNS: u32 = 6;
 
 /// A front division attacks only with at least this much organization...
 const ATTACK_MIN_ORG: f32 = 0.9 * MAX_ORG;
-/// ...and only if the defenders' organization is below this share of its own.
-const ATTACK_ODDS: f32 = 0.7;
+/// ...and together with the other rested divisions next to the target,
+/// only with at least this many times the defenders' organization.
+const JOINT_ODDS: f32 = 1.5;
 
 pub fn run(units: &mut Units, map: &Map, diplomacy: &Diplomacy, player: CountryId) {
     let countries: Vec<CountryId> = map
@@ -141,8 +143,10 @@ fn run_country(
     }
 
     // 3. Rested divisions on the front push into enemy land (for the
-    //    player only those on an attacking front).
-    let on_front: Vec<(DivisionId, HexCoord, f32)> = units
+    //    player only those on an attacking front): one division into each
+    //    empty province, and joint attacks wherever the rested divisions
+    //    next to a defended province together clearly outmatch it.
+    let rested: Vec<(DivisionId, HexCoord, f32)> = units
         .iter()
         .filter(|d| {
             d.owner == country
@@ -153,16 +157,43 @@ fn run_country(
         })
         .map(|d| (d.id, d.pos, d.org))
         .collect();
-    for (id, pos, org) in on_front {
-        let target = land_across(map, pos)
-            .into_iter()
-            .filter(|&n| is_enemy(n))
-            .map(|n| (n, enemy_org.get(&n).copied().unwrap_or(0.0)))
-            .filter(|&(_, defence)| defence < org * ATTACK_ODDS)
-            // Prefer empty provinces, then the weakest defence.
-            .min_by(|(_, a), (_, b)| a.total_cmp(b));
-        if let Some((target, _)) = target {
-            units.order_move(map, diplomacy, id, target);
+    // Enemy provinces each rested division could attack.
+    let mut attackers_of: HashMap<HexCoord, Vec<usize>> = HashMap::new();
+    for (i, &(_, pos, _)) in rested.iter().enumerate() {
+        for n in land_across(map, pos).into_iter().filter(|&n| is_enemy(n)) {
+            attackers_of.entry(n).or_default().push(i);
+        }
+    }
+    let defence = |c: &HexCoord| enemy_org.get(c).copied().unwrap_or(0.0);
+    // Empty provinces first, then the weakest defence; ties by position.
+    let mut targets: Vec<HexCoord> = attackers_of.keys().copied().collect();
+    targets.sort_by(|a, b| {
+        defence(a)
+            .total_cmp(&defence(b))
+            .then((a.row, a.col).cmp(&(b.row, b.col)))
+    });
+    let mut busy = vec![false; rested.len()];
+    for target in targets {
+        let free: Vec<usize> = attackers_of[&target]
+            .iter()
+            .copied()
+            .filter(|&i| !busy[i])
+            .collect();
+        let Some(&first) = free.first() else {
+            continue;
+        };
+        let defence = defence(&target);
+        let group = if defence == 0.0 {
+            // Nobody there: one division walks in.
+            vec![first]
+        } else if free.iter().map(|&i| rested[i].2).sum::<f32>() >= defence * JOINT_ODDS {
+            free
+        } else {
+            continue;
+        };
+        for i in group {
+            busy[i] = true;
+            units.order_move(map, diplomacy, rested[i].0, target);
         }
     }
 }
@@ -251,6 +282,19 @@ mod tests {
         let id = units.add(b, HexCoord::new(2, 0));
         run(&mut units, &map, &diplomacy, a);
         assert!(units.get(id).unwrap().path.is_empty());
+    }
+
+    #[test]
+    fn divisions_attack_together() {
+        // B's two divisions together outmatch A's one, so both attack.
+        let (map, a, b, diplomacy) = setup();
+        let mut units = Units::default();
+        units.add(a, HexCoord::new(1, 0));
+        let x = units.add(b, HexCoord::new(2, 0));
+        let y = units.add(b, HexCoord::new(2, 0));
+        run(&mut units, &map, &diplomacy, a);
+        assert_eq!(units.get(x).unwrap().path, vec![HexCoord::new(1, 0)]);
+        assert_eq!(units.get(y).unwrap().path, vec![HexCoord::new(1, 0)]);
     }
 
     #[test]
