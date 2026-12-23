@@ -330,6 +330,7 @@ impl Units {
             count: usize,
             selected: bool,
             org: f32,
+            strength: f32,
         }
         let mut stacks: HashMap<(HexCoord, CountryId), Stack> = HashMap::new();
         for d in &self.divisions {
@@ -337,6 +338,7 @@ impl Units {
             stack.count += 1;
             stack.selected |= selected.contains(&d.id);
             stack.org += d.org;
+            stack.strength += d.strength;
         }
 
         let w = (HEX_SIZE * camera.zoom * 1.3).clamp(26.0, 48.0);
@@ -349,7 +351,10 @@ impl Units {
             }
             let color = map.country(owner).color;
             draw_counter(c, w, h, color, stack.count, stack.selected);
-            draw_org_bar(c, w, h, stack.org / stack.count as f32 / MAX_ORG);
+            let n = stack.count as f32;
+            let org = stack.org / n / MAX_ORG;
+            let strength = stack.strength / n / MAX_STRENGTH;
+            draw_status_bars(c, w, h, org, strength);
         }
 
         // Every moving division: an arrow from its counter to the next
@@ -383,17 +388,27 @@ const PROGRESS_COLOR: Color = Color::new(0.2, 1.0, 0.3, 1.0);
 const PROGRESS_BACK: Color = Color::new(0.0, 0.0, 0.0, 0.7);
 const ATTACK_COLOR: Color = Color::new(1.0, 0.25, 0.2, 1.0);
 const ORG_COLOR: Color = Color::new(0.3, 0.85, 0.3, 1.0);
+const STRENGTH_COLOR: Color = Color::new(0.95, 0.7, 0.2, 1.0);
 
-/// Organization bar along the bottom edge of a counter.
-fn draw_org_bar(center: Vec2, w: f32, h: f32, fraction: f32) {
-    let (x, y) = (center.x - w / 2.0, center.y + h / 2.0 - 3.0);
-    draw_rectangle(x + 1.0, y, w - 2.0, 2.0, PROGRESS_BACK);
+/// Two bars under a counter: organization (green) above strength (amber),
+/// each a fraction 0..1 of the maximum.
+fn draw_status_bars(center: Vec2, w: f32, h: f32, org: f32, strength: f32) {
+    let (x, y) = (center.x - w / 2.0, center.y + h / 2.0);
+    draw_rectangle(x, y, w, 7.0, PROGRESS_BACK);
+    let inner = w - 2.0;
     draw_rectangle(
         x + 1.0,
-        y,
-        (w - 2.0) * fraction.clamp(0.0, 1.0),
+        y + 1.0,
+        inner * org.clamp(0.0, 1.0),
         2.0,
         ORG_COLOR,
+    );
+    draw_rectangle(
+        x + 1.0,
+        y + 4.0,
+        inner * strength.clamp(0.0, 1.0),
+        2.0,
+        STRENGTH_COLOR,
     );
 }
 
@@ -743,7 +758,11 @@ ppp~p
         // About 4 org/h against 60 org (a bit less as the attacker loses
         // strength): the defender breaks after 15-16 hours.
         run(&mut units, &mut map, &diplomacy, 14);
-        assert_eq!(units.get(def).unwrap().pos, HexCoord::new(2, 0), "still holding");
+        assert_eq!(
+            units.get(def).unwrap().pos,
+            HexCoord::new(2, 0),
+            "still holding"
+        );
         run(&mut units, &mut map, &diplomacy, 3);
         assert_eq!(
             units.get(def).unwrap().pos,
