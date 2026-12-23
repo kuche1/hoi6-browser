@@ -61,7 +61,7 @@ impl Camera {
         p / self.zoom + self.offset
     }
 
-    /// Pans with right/middle-mouse drag or WASD/arrows, zooms with the wheel.
+    /// Pans with right/middle-mouse drag or the arrow keys, zooms with the wheel.
     pub fn update(&mut self) {
         let mouse = Vec2::from(mouse_position());
 
@@ -80,16 +80,16 @@ impl Camera {
 
         // Keyboard pan.
         let mut dir = Vec2::ZERO;
-        if is_key_down(KeyCode::A) || is_key_down(KeyCode::Left) {
+        if is_key_down(KeyCode::Left) {
             dir.x -= 1.0;
         }
-        if is_key_down(KeyCode::D) || is_key_down(KeyCode::Right) {
+        if is_key_down(KeyCode::Right) {
             dir.x += 1.0;
         }
-        if is_key_down(KeyCode::W) || is_key_down(KeyCode::Up) {
+        if is_key_down(KeyCode::Up) {
             dir.y -= 1.0;
         }
-        if is_key_down(KeyCode::S) || is_key_down(KeyCode::Down) {
+        if is_key_down(KeyCode::Down) {
             dir.y += 1.0;
         }
         self.offset += dir * KEY_PAN_SPEED * get_frame_time() / self.zoom;

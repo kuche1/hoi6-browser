@@ -84,6 +84,9 @@ async fn main() {
                 }
             }
         }
+        if is_key_pressed(KeyCode::D) {
+            selection.halve();
+        }
         if is_key_pressed(KeyCode::H) {
             for &id in selection.selected() {
                 units.halt(id);
@@ -223,7 +226,7 @@ fn draw_info(
     };
     draw_text(&info, 10.0, 78.0, 20.0, LIGHTGRAY);
     draw_text(
-        "Pan: right drag / WASD   Zoom: wheel   Map: 1/2",
+        "Pan: right drag / arrows   Zoom: wheel   Map: 1/2",
         10.0,
         106.0,
         18.0,
@@ -292,7 +295,7 @@ fn draw_selection_panel(
         draw_text(&more, 10.0, row_y + 14.0, 18.0, GRAY);
     }
     draw_text(
-        "R-click: move   Shift+R-click: add stop   H: halt",
+        "R-click: move   Shift+R-click: add stop   H: halt   D: half",
         10.0,
         y + h - 10.0,
         16.0,

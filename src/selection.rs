@@ -63,6 +63,13 @@ impl Selection {
         }
     }
 
+    /// Keeps only the first half of the selection (at least one), to split
+    /// a group in two. The rest stay listed, so they can be picked again.
+    pub fn halve(&mut self) {
+        let keep = (self.selected.len() / 2).max(1);
+        self.selected.truncate(keep);
+    }
+
     /// Drops divisions that no longer exist.
     pub fn retain(&mut self, exists: impl Fn(DivisionId) -> bool) {
         self.listed.retain(|&id| exists(id));
@@ -99,6 +106,20 @@ mod tests {
         assert_eq!(s.selected(), &[d[1], d[2]]);
         s.click_row(d[1], true);
         assert_eq!(s.selected(), &[d[2]]);
+    }
+
+    #[test]
+    fn halving_keeps_first_half() {
+        let d = ids(5);
+        let mut s = Selection::default();
+        s.click_province(&d, false);
+        s.halve();
+        assert_eq!(s.selected(), &d[..2]);
+        assert_eq!(s.listed(), &d[..]);
+        s.halve();
+        assert_eq!(s.selected(), &d[..1]);
+        s.halve();
+        assert_eq!(s.selected(), &d[..1], "never empties the selection");
     }
 
     #[test]
