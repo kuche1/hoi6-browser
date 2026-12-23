@@ -34,7 +34,7 @@ fn rural_weight(terrain: Terrain) -> f32 {
 }
 
 /// Reinforce share countries start with.
-pub const DEFAULT_REINFORCE_SHARE: f32 = 0.5;
+pub const DEFAULT_REINFORCE_SHARE: f32 = 0.6;
 
 pub struct Production {
     /// Industry put into each country's next division.
