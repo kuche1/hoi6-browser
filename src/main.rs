@@ -100,18 +100,16 @@ fn draw_ui(map: &Map, selected: Option<HexCoord>) {
 }
 
 fn draw_clock(clock: &Clock) {
-    const W: f32 = 300.0;
+    const W: f32 = 380.0;
     let x = screen_width() - W;
     draw_rectangle(x, 0.0, W, 64.0, Color::from_rgba(0, 0, 0, 160));
     draw_text(&clock.date.to_string(), x + 10.0, 26.0, 24.0, WHITE);
 
+    let speed = format!("Speed {}  {}", clock.speed, ">".repeat(clock.speed.into()));
     let (status, color) = if clock.paused {
-        ("PAUSED".to_owned(), ORANGE)
+        (format!("PAUSED  {speed}"), ORANGE)
     } else {
-        (
-            format!("Speed {}  {}", clock.speed, ">".repeat(clock.speed.into())),
-            GREEN,
-        )
+        (speed, GREEN)
     };
     draw_text(&status, x + 10.0, 52.0, 20.0, color);
     draw_text("Space / + / -", x + W - 110.0, 52.0, 16.0, GRAY);
