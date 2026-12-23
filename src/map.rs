@@ -243,6 +243,19 @@ impl Map {
         &self.countries[id.0 as usize]
     }
 
+    /// The country owning the province at `coord`, if any.
+    pub fn owner_at(&self, coord: HexCoord) -> Option<CountryId> {
+        self.get(coord).and_then(|p| p.owner)
+    }
+
+    /// Number of provinces `id` owns.
+    pub fn province_count(&self, id: CountryId) -> usize {
+        self.provinces
+            .iter()
+            .filter(|p| p.owner == Some(id))
+            .count()
+    }
+
     /// World-space size of the whole map.
     pub fn world_size(&self) -> Vec2 {
         HexCoord::new(self.width, self.height).to_world(HEX_SIZE)
@@ -284,6 +297,7 @@ impl Map {
         mode: MapMode,
         selected: Option<HexCoord>,
         hovered: Option<HexCoord>,
+        highlight: Option<CountryId>,
     ) {
         let size = HEX_SIZE * camera.zoom;
         // Faint per-hex grid only when zoomed in enough to see it.
@@ -307,6 +321,9 @@ impl Map {
                 MapMode::Political => self.country(owner).color,
                 MapMode::Terrain => p.terrain.color(),
             };
+            if highlight == Some(owner) {
+                fill = lighten(fill, 0.3);
+            }
             if hovered == Some(p.coord) {
                 fill = lighten(fill, 0.25);
             }

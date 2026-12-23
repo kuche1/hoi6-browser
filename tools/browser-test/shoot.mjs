@@ -23,6 +23,18 @@ await wait(3000);
 await shot("1-loaded");
 
 await page.focus("#glcanvas");
+
+// Pick a country: click Germany, then confirm with the button.
+await page.mouse.click(555, 390);
+await wait(300);
+await shot("1b-picked-country");
+await page.mouse.move(640, 670);
+await wait(100);
+await page.mouse.down();
+await wait(100);
+await page.mouse.up();
+await wait(300);
+await shot("1c-playing");
 // The game sees one key press per frame, so space presses out.
 await page.keyboard.press("Equal");
 await wait(100);
