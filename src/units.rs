@@ -41,6 +41,13 @@ pub struct Division {
 }
 
 impl Division {
+    /// How far (0..1) this division is toward the next province on its
+    /// path, or `None` if it isn't moving.
+    pub fn step_fraction(&self, map: &Map) -> Option<f32> {
+        let &next = self.path.first()?;
+        Some(self.progress as f32 / province_cost(map, next) as f32)
+    }
+
     /// Hours left until this division reaches the end of its path.
     pub fn hours_to_arrive(&self, map: &Map) -> u32 {
         let total: u32 = self.path.iter().map(|&c| province_cost(map, c)).sum();
@@ -133,43 +140,97 @@ impl Units {
     }
 
     pub fn draw(&self, map: &Map, camera: &Camera, selected: &[DivisionId]) {
-        // Paths of selected divisions, under the counters.
+        let to_screen = |c: HexCoord| camera.world_to_screen(c.to_world(HEX_SIZE));
+
+        // Remaining paths of selected divisions, beyond their current step.
         for d in self.divisions.iter().filter(|d| selected.contains(&d.id)) {
-            let mut prev = camera.world_to_screen(d.pos.to_world(HEX_SIZE));
-            for &step in &d.path {
-                let p = camera.world_to_screen(step.to_world(HEX_SIZE));
-                draw_line(
-                    prev.x,
-                    prev.y,
-                    p.x,
-                    p.y,
-                    3.0,
-                    Color::new(0.1, 0.9, 0.2, 0.9),
-                );
-                prev = p;
+            for pair in d.path.windows(2) {
+                let (a, b) = (to_screen(pair[0]), to_screen(pair[1]));
+                draw_line(a.x, a.y, b.x, b.y, 2.0, PATH_COLOR);
             }
-            draw_circle(prev.x, prev.y, 5.0, Color::new(0.1, 0.9, 0.2, 1.0));
+            if let Some(&end) = d.path.last() {
+                let e = to_screen(end);
+                draw_circle(e.x, e.y, 5.0, PATH_COLOR);
+            }
         }
 
         // One counter per stack of divisions in the same province and country.
-        let mut stacks: HashMap<(HexCoord, CountryId), (usize, bool)> = HashMap::new();
+        #[derive(Default)]
+        struct Stack {
+            count: usize,
+            selected: bool,
+        }
+        let mut stacks: HashMap<(HexCoord, CountryId), Stack> = HashMap::new();
         for d in &self.divisions {
-            let entry = stacks.entry((d.pos, d.owner)).or_default();
-            entry.0 += 1;
-            entry.1 |= selected.contains(&d.id);
+            let stack = stacks.entry((d.pos, d.owner)).or_default();
+            stack.count += 1;
+            stack.selected |= selected.contains(&d.id);
         }
 
         let w = (HEX_SIZE * camera.zoom * 1.3).clamp(26.0, 48.0);
         let h = w * 0.62;
         let (sw, sh) = (screen_width(), screen_height());
-        for (&(pos, owner), &(count, is_selected)) in &stacks {
-            let c = camera.world_to_screen(pos.to_world(HEX_SIZE));
+        for (&(pos, owner), stack) in &stacks {
+            let c = to_screen(pos);
             if c.x < -w || c.y < -w || c.x > sw + w || c.y > sh + w {
                 continue;
             }
-            draw_counter(c, w, h, map.country(owner).color, count, is_selected);
+            let color = map.country(owner).color;
+            draw_counter(c, w, h, color, stack.count, stack.selected);
+        }
+
+        // Every moving division: an arrow from its counter to the next
+        // province that fills up as the division gets there. Drawn on top,
+        // since counters cover most of the gap between neighbouring hexes.
+        for d in &self.divisions {
+            if let (Some(&next), Some(fraction)) = (d.path.first(), d.step_fraction(map)) {
+                let (from, to) = (to_screen(d.pos), to_screen(next));
+                let start = from + counter_exit(to - from, w, h);
+                draw_progress_arrow(start, to, fraction);
+            }
         }
     }
+}
+
+const PATH_COLOR: Color = Color::new(0.1, 0.9, 0.2, 0.9);
+const PROGRESS_COLOR: Color = Color::new(0.2, 1.0, 0.3, 1.0);
+const PROGRESS_BACK: Color = Color::new(0.0, 0.0, 0.0, 0.7);
+
+/// Arrow from `from` to `to`: a dark track with a bright fill covering
+/// `fraction` of it, and an arrowhead at `to`.
+fn draw_progress_arrow(from: Vec2, to: Vec2, fraction: f32) {
+    let dir = (to - from).normalize_or_zero();
+    let side = dir.perp();
+    let head = (from.distance(to) * 0.45).clamp(5.0, 10.0);
+    let base = to - dir * head;
+    let filled = from + (base - from) * fraction.min(1.0);
+    draw_line(from.x, from.y, base.x, base.y, 7.0, PROGRESS_BACK);
+    draw_line(from.x, from.y, filled.x, filled.y, 4.0, PROGRESS_COLOR);
+    let head_color = if fraction >= 1.0 {
+        PROGRESS_COLOR
+    } else {
+        PROGRESS_BACK
+    };
+    let (left, right) = (base + side * head * 0.7, base - side * head * 0.7);
+    draw_triangle(to, left, right, head_color);
+    draw_triangle_lines(to, left, right, 1.0, PROGRESS_BACK);
+}
+
+/// Offset from a counter's center to where a line in direction `dir`
+/// leaves the counter's `w` x `h` box.
+fn counter_exit(dir: Vec2, w: f32, h: f32) -> Vec2 {
+    let tx = if dir.x == 0.0 {
+        f32::INFINITY
+    } else {
+        w / 2.0 / dir.x.abs()
+    };
+    let ty = if dir.y == 0.0 {
+        f32::INFINITY
+    } else {
+        h / 2.0 / dir.y.abs()
+    };
+    let t = tx.min(ty);
+    if t.is_finite() { dir * t } else { Vec2::ZERO }
 }
 
 /// A NATO-style infantry counter: a dark box with a country-colored
@@ -390,11 +451,15 @@ ppp~p
         for _ in 0..47 {
             units.tick(&map);
         }
-        assert_ne!(units.get(id).unwrap().pos, HexCoord::new(2, 0));
+        let d = units.get(id).unwrap();
+        assert_ne!(d.pos, HexCoord::new(2, 0));
+        // 47 h in: first step (24 h) done, second step 23/24 of the way.
+        assert!((d.step_fraction(&map).unwrap() - 23.0 / 24.0).abs() < 1e-6);
         units.tick(&map);
         let d = units.get(id).unwrap();
         assert_eq!(d.pos, HexCoord::new(2, 0));
         assert!(d.path.is_empty());
+        assert_eq!(d.step_fraction(&map), None);
     }
 
     #[test]
