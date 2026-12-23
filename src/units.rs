@@ -29,10 +29,19 @@ pub fn move_hours(terrain: Terrain) -> Option<u32> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DivisionId(u32);
 
+#[cfg(test)]
+impl DivisionId {
+    pub fn from_raw(n: u32) -> Self {
+        Self(n)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Division {
     pub id: DivisionId,
     pub owner: CountryId,
+    /// Per-country number, used in the name ("3rd Division").
+    pub number: u32,
     pub pos: HexCoord,
     /// Provinces still to walk through, next one first.
     pub path: Vec<HexCoord>,
@@ -41,6 +50,10 @@ pub struct Division {
 }
 
 impl Division {
+    pub fn name(&self) -> String {
+        format!("{} Division", ordinal(self.number))
+    }
+
     /// How far (0..1) this division is toward the next province on its
     /// path, or `None` if it isn't moving.
     pub fn step_fraction(&self, map: &Map) -> Option<f32> {
@@ -83,9 +96,11 @@ impl Units {
     fn add(&mut self, owner: CountryId, pos: HexCoord) -> DivisionId {
         let id = DivisionId(self.next_id);
         self.next_id += 1;
+        let number = self.divisions.iter().filter(|d| d.owner == owner).count() as u32 + 1;
         self.divisions.push(Division {
             id,
             owner,
+            number,
             pos,
             path: Vec::new(),
             progress: 0,
@@ -266,6 +281,18 @@ fn draw_counter(center: Vec2, w: f32, h: f32, color: Color, count: usize, select
     let tx = x + w * 0.64 + (w * 0.32 - dims.width) / 2.0;
     let ty = y + (h + dims.offset_y) / 2.0 - 1.0;
     draw_text(&text, tx, ty, f32::from(size), WHITE);
+}
+
+/// 1 -> "1st", 2 -> "2nd", 11 -> "11th", 23 -> "23rd".
+fn ordinal(n: u32) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
 }
 
 fn province_cost(map: &Map, coord: HexCoord) -> u32 {
@@ -460,6 +487,32 @@ ppp~p
         assert_eq!(d.pos, HexCoord::new(2, 0));
         assert!(d.path.is_empty());
         assert_eq!(d.step_fraction(&map), None);
+    }
+
+    #[test]
+    fn ordinals() {
+        let got: Vec<String> = [1, 2, 3, 4, 11, 12, 13, 21, 22, 101, 111]
+            .map(ordinal)
+            .into();
+        assert_eq!(
+            got,
+            [
+                "1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "101st",
+                "111th"
+            ]
+        );
+    }
+
+    #[test]
+    fn divisions_are_numbered_per_country() {
+        let (_, a, b) = setup();
+        let mut units = Units::default();
+        let a1 = units.add(a, HexCoord::new(0, 0));
+        let b1 = units.add(b, HexCoord::new(4, 0));
+        let a2 = units.add(a, HexCoord::new(0, 0));
+        assert_eq!(units.get(a1).unwrap().name(), "1st Division");
+        assert_eq!(units.get(b1).unwrap().name(), "1st Division");
+        assert_eq!(units.get(a2).unwrap().name(), "2nd Division");
     }
 
     #[test]

@@ -2,6 +2,7 @@ mod camera;
 mod clock;
 mod hex;
 mod map;
+mod selection;
 mod ui;
 mod units;
 
@@ -11,6 +12,7 @@ use camera::Camera;
 use clock::{Clock, Date};
 use hex::HexCoord;
 use map::{CountryId, HEX_SIZE, Map, MapMode};
+use selection::Selection;
 use ui::Ui;
 use units::{DivisionId, Units};
 
@@ -49,7 +51,7 @@ async fn main() {
     let mut clock = Clock::new(START_DATE);
     let mut phase = Phase::ChooseCountry { candidate: None };
     let mut units = Units::spawn_initial(&map);
-    let mut selected_units: Vec<DivisionId> = Vec::new();
+    let mut selection = Selection::default();
     // Where the right button went down, to tell a click (move order)
     // from a drag (pan).
     let mut right_press: Option<Vec2> = None;
@@ -72,22 +74,13 @@ async fn main() {
                     *candidate = hovered.and_then(|c| map.owner_at(c));
                 }
                 Phase::Playing { player } => {
-                    // Click selects your divisions in that province;
-                    // shift-click adds them to the selection.
                     let here = hovered.map_or_else(Vec::new, |c| units.owned_at(*player, c));
-                    if !is_key_down(KeyCode::LeftShift) && !is_key_down(KeyCode::RightShift) {
-                        selected_units.clear();
-                    }
-                    for id in here {
-                        if !selected_units.contains(&id) {
-                            selected_units.push(id);
-                        }
-                    }
+                    selection.click_province(&here, shift_down());
                 }
             }
         }
         if is_key_pressed(KeyCode::Escape) {
-            selected_units.clear();
+            selection.clear();
             selected = None;
         }
 
@@ -98,7 +91,7 @@ async fn main() {
         if is_mouse_button_released(MouseButton::Right) {
             let was_click = right_press.take().is_some_and(|p| p.distance(mouse) < 6.0);
             if let Some(target) = hovered.filter(|_| was_click) {
-                for &id in &selected_units {
+                for &id in selection.selected() {
                     units.order_move(&map, id, target);
                 }
             }
@@ -132,10 +125,12 @@ async fn main() {
 
         clear_background(Color::from_rgba(20, 30, 45, 255));
         map.draw(&camera, mode, selected, hovered, highlight);
-        units.draw(&map, &camera, &selected_units);
+        units.draw(&map, &camera, selection.selected());
         draw_info(&mut ui, &map, &phase, selected);
         if let Phase::Playing { .. } = phase {
-            draw_selected_units(&mut ui, &map, &units, &selected_units);
+            if let Some(id) = draw_selection_panel(&mut ui, &map, &units, &selection) {
+                selection.click_row(id, shift_down());
+            }
         }
         match phase {
             Phase::ChooseCountry { candidate } => {
@@ -185,42 +180,70 @@ fn draw_info(ui: &mut Ui, map: &Map, phase: &Phase, selected: Option<HexCoord>) 
     );
 }
 
-/// Bottom-left panel describing the selected divisions and their orders.
-fn draw_selected_units(ui: &mut Ui, map: &Map, units: &Units, selected: &[DivisionId]) {
-    let divisions: Vec<_> = selected.iter().filter_map(|&id| units.get(id)).collect();
-    if divisions.is_empty() {
-        return;
-    }
-    let y = screen_height() - 84.0;
-    ui.panel(Rect::new(0.0, y, 440.0, 84.0));
-    let n = divisions.len();
-    let plural = if n == 1 { "" } else { "s" };
-    draw_text(
-        &format!("{n} division{plural} selected"),
-        10.0,
-        y + 26.0,
-        24.0,
-        WHITE,
-    );
+fn shift_down() -> bool {
+    is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift)
+}
 
-    let moving: Vec<_> = divisions.iter().filter(|d| !d.path.is_empty()).collect();
-    let status = match moving.iter().map(|d| d.hours_to_arrive(map)).max() {
-        None => "Holding position".to_owned(),
-        Some(hours) => format!(
-            "{} moving, arrive in {} days {} h",
-            moving.len(),
-            hours / 24,
-            hours % 24
-        ),
-    };
-    draw_text(&status, 10.0, y + 50.0, 20.0, LIGHTGRAY);
+/// Bottom-left panel listing the divisions from the clicked province(s),
+/// one row each. Returns the division whose row was clicked.
+fn draw_selection_panel(
+    ui: &mut Ui,
+    map: &Map,
+    units: &Units,
+    selection: &Selection,
+) -> Option<DivisionId> {
+    const MAX_ROWS: usize = 8;
+    const ROW_H: f32 = 26.0;
+    const W: f32 = 440.0;
+    let listed: Vec<_> = selection
+        .listed()
+        .iter()
+        .filter_map(|&id| units.get(id))
+        .collect();
+    if listed.is_empty() {
+        return None;
+    }
+
+    let shown = listed.len().min(MAX_ROWS);
+    let overflow = listed.len() > MAX_ROWS;
+    let rows_h = shown as f32 * (ROW_H + 2.0) + if overflow { 22.0 } else { 0.0 };
+    let h = 36.0 + rows_h + 30.0;
+    let y = screen_height() - h;
+    ui.panel(Rect::new(0.0, y, W, h));
+
+    let n = selection.selected().len();
+    let total = listed.len();
+    let plural = if total == 1 { "" } else { "s" };
+    let title = format!("{n} of {total} division{plural} selected");
+    draw_text(&title, 10.0, y + 26.0, 22.0, WHITE);
+
+    let mut clicked = None;
+    let mut row_y = y + 36.0;
+    for d in listed.iter().take(MAX_ROWS) {
+        let status = if d.path.is_empty() {
+            "Holding".to_owned()
+        } else {
+            let hours = d.hours_to_arrive(map);
+            format!("Moving, {} d {} h", hours / 24, hours % 24)
+        };
+        let rect = Rect::new(6.0, row_y, W - 12.0, ROW_H);
+        if ui.row(rect, &d.name(), &status, selection.is_selected(d.id)) {
+            clicked = Some(d.id);
+        }
+        row_y += ROW_H + 2.0;
+    }
+    if overflow {
+        let more = format!("+{} more", listed.len() - MAX_ROWS);
+        draw_text(&more, 10.0, row_y + 14.0, 18.0, GRAY);
+    }
     draw_text(
-        "Right click: move   Shift+click: add   Esc: deselect",
+        "Right click: move   Click row: pick   Shift: add   Esc: clear",
         10.0,
-        y + 74.0,
-        18.0,
+        y + h - 10.0,
+        16.0,
         GRAY,
     );
+    clicked
 }
 
 /// Bottom panel for picking a country. Returns the country once confirmed.

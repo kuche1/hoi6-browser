@@ -71,4 +71,29 @@ impl Ui {
         self.areas.push(rect);
         hovered && is_mouse_button_pressed(MouseButton::Left)
     }
+
+    /// A clickable list row: `label` on the left, `detail` on the right.
+    /// Highlighted rows are drawn brighter. Returns whether it was clicked.
+    pub fn row(&mut self, rect: Rect, label: &str, detail: &str, highlighted: bool) -> bool {
+        let hovered = rect.contains(Vec2::from(mouse_position()));
+        let background = match (highlighted, hovered) {
+            (true, _) => Color::new(0.35, 0.33, 0.12, 0.9),
+            (false, true) => Color::new(0.25, 0.25, 0.25, 0.9),
+            (false, false) => Color::new(0.12, 0.12, 0.12, 0.9),
+        };
+        draw_rectangle(rect.x, rect.y, rect.w, rect.h, background);
+        let text_y = rect.y + rect.h / 2.0 + 6.0;
+        let color = if highlighted { WHITE } else { GRAY };
+        draw_text(label, rect.x + 8.0, text_y, 20.0, color);
+        let dims = measure_text(detail, None, 18, 1.0);
+        draw_text(
+            detail,
+            rect.x + rect.w - dims.width - 8.0,
+            text_y,
+            18.0,
+            color,
+        );
+        self.areas.push(rect);
+        hovered && is_mouse_button_pressed(MouseButton::Left)
+    }
 }
