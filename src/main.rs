@@ -1,49 +1,22 @@
-mod ai;
-mod camera;
-mod clock;
-mod diplomacy;
-mod hex;
-mod map;
-mod production;
+mod net;
 mod selection;
 mod ui;
-mod units;
 
 use macroquad::prelude::*;
 
-use camera::Camera;
-use clock::{Clock, Date};
-use diplomacy::Diplomacy;
-use hex::HexCoord;
-use map::{CountryId, HEX_SIZE, Map, MapMode};
-use production::Production;
+use hoi6_browser::camera::Camera;
+use hoi6_browser::clock::Clock;
+use hoi6_browser::diplomacy::Diplomacy;
+use hoi6_browser::game::{Command, Game};
+use hoi6_browser::hex::HexCoord;
+use hoi6_browser::map::{self, CountryId, HEX_SIZE, Map, MapMode};
+use hoi6_browser::production::{self, Production};
+use hoi6_browser::protocol::{self, ClientMsg, ServerMsg, You};
+use hoi6_browser::scenario::SCENARIOS;
+use hoi6_browser::units::{DivisionId, Front, Units};
+use net::NetState;
 use selection::Selection;
 use ui::Ui;
-use units::{DivisionId, Front, Units};
-
-/// A playable map: shown on the map selection screen.
-struct Scenario {
-    name: &'static str,
-    description: &'static str,
-    data: &'static str,
-    start: Date,
-}
-
-/// Every map to choose from. Add new ones here.
-const SCENARIOS: [Scenario; 2] = [
-    Scenario {
-        name: "Europe 1936",
-        description: "Interwar borders",
-        data: include_str!("../assets/europe_1936.map"),
-        start: Date::new(1936, 1, 1),
-    },
-    Scenario {
-        name: "Europe 2026",
-        description: "Modern borders",
-        data: include_str!("../assets/europe_modern.map"),
-        start: Date::new(2026, 1, 1),
-    },
-];
 
 fn window_conf() -> Conf {
     Conf {
@@ -57,7 +30,7 @@ fn window_conf() -> Conf {
 
 /// What the player is doing right now.
 enum Phase {
-    /// Picking a country to play; the clock doesn't run.
+    /// Picking a country to play; in single player the clock doesn't run.
     ChooseCountry {
         candidate: Option<CountryId>,
     },
@@ -66,22 +39,41 @@ enum Phase {
     },
 }
 
+/// Where the game runs.
+enum Session {
+    /// Here, in the browser.
+    Local,
+    /// On the server; `game` is our copy of it.
+    Remote {
+        you: You,
+        /// Lost the connection: the game stops updating.
+        disconnected: bool,
+    },
+}
+
 #[macroquad::main(window_conf)]
 async fn main() {
     ui::preload_font();
     let mut ui = Ui::default();
-    let scenario = choose_scenario(&mut ui).await;
-    let mut map = Map::parse(scenario.data).expect("bundled map is valid");
-    let mut camera = Camera::fit(map.world_size());
+    let (mut game, mut session) = loop {
+        match choose_start(&mut ui).await {
+            Start::Local(scenario) => break (Game::new(scenario), Session::Local),
+            Start::Multiplayer => {
+                if let Some((game, you)) = join_multiplayer(&mut ui).await {
+                    let session = Session::Remote {
+                        you,
+                        disconnected: false,
+                    };
+                    break (game, session);
+                }
+            }
+        }
+    };
+    let mut camera = Camera::fit(game.map.world_size());
     let mut selected: Option<HexCoord> = None;
     let mut mode = MapMode::Political;
-    let mut clock = Clock::new(scenario.start);
     let mut phase = Phase::ChooseCountry { candidate: None };
-    let mut units = Units::spawn_initial(&map);
-    let mut production = Production::new(&map);
     let mut selection = Selection::default();
-    let mut diplomacy = Diplomacy::default();
-    let mut hours_until_ai: u32 = 0;
     // Where the right button went down, to tell a click (move order)
     // from a drag (pan).
     let mut right_press: Option<Vec2> = None;
@@ -91,6 +83,29 @@ async fn main() {
     loop {
         ui.begin_frame();
         camera.update();
+
+        // Multiplayer: take in the server's updates.
+        if let Session::Remote { you, disconnected } = &mut session {
+            while let Some(bytes) = net::recv() {
+                if let Some(ServerMsg::State(snapshot)) = protocol::decode(&bytes) {
+                    *you = snapshot.you;
+                    snapshot.apply_to(&mut game);
+                }
+            }
+            *disconnected = net::state() == NetState::Closed;
+            if let (Phase::ChooseCountry { .. }, Some(player)) = (&phase, you.country) {
+                phase = Phase::Playing { player };
+                selected = None;
+            }
+        }
+        // Pause and speed: always in single player, the host's in multiplayer.
+        let controls_clock = match session {
+            Session::Local => true,
+            Session::Remote { you, .. } => you.host,
+        };
+        let mut commands: Vec<Command> = Vec::new();
+        let map = &game.map;
+        let units = &game.units;
 
         let mouse = Vec2::from(mouse_position());
         let hovered = Some(HexCoord::from_world(
@@ -151,24 +166,24 @@ async fn main() {
         if is_key_pressed(KeyCode::D) {
             selection.halve(false);
         }
+        let ids = selection.selected().to_vec();
         if is_key_pressed(KeyCode::H) {
-            for &id in selection.selected() {
-                units.halt(id);
-                units.set_front(id, Front::Off);
-            }
+            commands.push(Command::Halt { ids: ids.clone() });
         }
         // F hands the selected divisions to the front: they spread along
         // the borders with enemies automatically (see `ai::run`). G does
         // the same, and they also attack.
         if is_key_pressed(KeyCode::F) {
-            for &id in selection.selected() {
-                units.set_front(id, Front::Hold);
-            }
+            commands.push(Command::SetFront {
+                ids: ids.clone(),
+                front: Front::Hold,
+            });
         }
         if is_key_pressed(KeyCode::G) {
-            for &id in selection.selected() {
-                units.set_front(id, Front::Attack);
-            }
+            commands.push(Command::SetFront {
+                ids: ids.clone(),
+                front: Front::Attack,
+            });
         }
         if is_key_pressed(KeyCode::Escape) {
             selection.clear();
@@ -183,18 +198,13 @@ async fn main() {
             let was_click = right_press
                 .take()
                 .is_some_and(|p| p.distance(mouse) < DRAG_THRESHOLD);
-            if let Some(target) = hovered.filter(|_| was_click) {
+            if let Some(target) = hovered.filter(|_| was_click && !ids.is_empty()) {
                 // Shift adds a waypoint after the current route.
-                let append = shift_down();
-                for &id in selection.selected() {
-                    // A manual order takes the division off the front.
-                    units.set_front(id, Front::Off);
-                    if append {
-                        units.order_move_append(&map, &diplomacy, id, target);
-                    } else {
-                        units.order_move(&map, &diplomacy, id, target);
-                    }
-                }
+                commands.push(Command::Move {
+                    ids: ids.clone(),
+                    target,
+                    append: shift_down(),
+                });
             }
         }
         if is_key_pressed(KeyCode::Key1) {
@@ -203,54 +213,41 @@ async fn main() {
         if is_key_pressed(KeyCode::Key2) {
             mode = MapMode::Terrain;
         }
-
-        if let Phase::Playing { player } = phase {
+        if matches!(phase, Phase::Playing { .. }) && controls_clock {
             if is_key_pressed(KeyCode::Space) {
-                clock.toggle_pause();
+                commands.push(Command::TogglePause);
             }
             if is_key_pressed(KeyCode::Equal) || is_key_pressed(KeyCode::KpAdd) {
-                clock.faster();
+                commands.push(Command::Faster);
             }
             if is_key_pressed(KeyCode::Minus) || is_key_pressed(KeyCode::KpSubtract) {
-                clock.slower();
+                commands.push(Command::Slower);
             }
-            for _ in 0..clock.update(get_frame_time()) {
-                if hours_until_ai == 0 {
-                    ai::run(&mut units, &map, &diplomacy, player);
-                    hours_until_ai = ai::HOURS_BETWEEN_RUNS;
-                }
-                hours_until_ai -= 1;
-                for (country, strength) in units.tick(&mut map, &diplomacy) {
-                    production.add_captured(country, strength);
-                }
-                production.tick(&map, &mut units);
-                units::defeat_landless_countries(&map, &mut diplomacy, &mut units);
-            }
-            selection.retain(|id| units.get(id).is_some());
         }
 
         let highlight = match phase {
             Phase::ChooseCountry { candidate } => candidate,
             Phase::Playing { .. } => None,
         };
-
-        clear_background(Color::from_rgba(20, 30, 45, 255));
-        map.draw(&camera, mode, selected, hovered, highlight);
-        if let Phase::Playing { player } = phase {
-            draw_front_line(&map, &diplomacy, &camera, player);
-        }
         let player = match phase {
             Phase::Playing { player } => Some(player),
             Phase::ChooseCountry { .. } => None,
         };
-        units.draw(&map, &diplomacy, &camera, selection.selected(), player);
+
+        clear_background(Color::from_rgba(20, 30, 45, 255));
+        map.draw(&camera, mode, selected, hovered, highlight);
+        if let Some(player) = player {
+            draw_front_line(map, &game.diplomacy, &camera, player);
+        }
+        units.draw(map, &game.diplomacy, &camera, selection.selected(), player);
         if let Some(r) = drag_box.filter(|_| player.is_some()) {
             draw_rectangle(r.x, r.y, r.w, r.h, Color::new(1.0, 1.0, 0.3, 0.12));
             draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.5, YELLOW);
         }
-        draw_info(&mut ui, &map, &diplomacy, &phase, selected);
-        if let Phase::Playing { player } = phase {
-            if let Some(id) = draw_selection_panel(&mut ui, &map, &diplomacy, &units, &selection) {
+        draw_info(&mut ui, &game, &session, &phase, selected);
+        if let Some(player) = player {
+            if let Some(id) = draw_selection_panel(&mut ui, map, &game.diplomacy, units, &selection)
+            {
                 selection.click_row(id, shift_down());
             }
             // Another country's province selected (and no divisions):
@@ -259,56 +256,127 @@ async fn main() {
                 .and_then(|c| map.owner_at(c))
                 .filter(|&o| o != player && selection.listed().is_empty());
             if let Some(target) = other {
-                if draw_country_panel(&mut ui, &map, &diplomacy, player, target) {
-                    diplomacy.declare_war(player, target);
+                if draw_country_panel(&mut ui, &game, player, target) {
+                    commands.push(Command::DeclareWar(target));
                 }
             }
         }
         match phase {
             Phase::ChooseCountry { candidate } => {
-                if let Some(player) = draw_country_picker(&mut ui, &map, candidate) {
-                    phase = Phase::Playing { player };
-                    selected = None;
+                let taken = |c: CountryId| game.players.contains(&c);
+                if let Some(country) = draw_country_picker(&mut ui, map, candidate, taken) {
+                    match session {
+                        Session::Local => {
+                            game.players = vec![country];
+                            phase = Phase::Playing { player: country };
+                            selected = None;
+                        }
+                        // Playing once the server confirms it.
+                        Session::Remote { .. } => {
+                            net::send(&protocol::encode(&ClientMsg::ChooseCountry(country)));
+                        }
+                    }
+                }
+                if let Session::Remote { .. } = session {
+                    draw_clock(&mut ui, &game.clock, controls_clock);
                 }
             }
             Phase::Playing { player } => {
-                draw_clock(&mut ui, &clock);
-                draw_production(&mut ui, &mut production, &units, player);
+                draw_clock(&mut ui, &game.clock, controls_clock);
+                commands.extend(draw_production(&mut ui, &game.production, units, player));
             }
+        }
+        if let Session::Remote {
+            disconnected: true, ..
+        } = session
+        {
+            draw_disconnected(&mut ui);
+        }
+
+        // Carry out what the player did, and let time pass.
+        if let Phase::Playing { player } = phase {
+            for command in commands {
+                match session {
+                    Session::Local => game.apply(player, command),
+                    Session::Remote { .. } => {
+                        net::send(&protocol::encode(&ClientMsg::Command(command.clone())));
+                        // Show it right away; the server's next update
+                        // has the final say. Speed changes wait for it.
+                        if !command.is_clock() {
+                            game.apply(player, command);
+                        }
+                    }
+                }
+            }
+            if let Session::Local = session {
+                game.advance(get_frame_time());
+            }
+            selection.retain(|id| game.units.get(id).is_some());
         }
 
         next_frame().await;
     }
 }
 
-/// Top-left panel: who you play, the selected province, and controls.
+/// Top-left panel: who you play, controls, and in multiplayer who else
+/// plays.
 fn draw_info(
     ui: &mut Ui,
-    map: &Map,
-    diplomacy: &Diplomacy,
+    game: &Game,
+    session: &Session,
     phase: &Phase,
     selected: Option<HexCoord>,
 ) {
-    let enemies: Vec<&str> = match *phase {
-        Phase::Playing { player } => diplomacy
-            .enemies(player)
-            .map(|e| map.country(e).name.as_str())
-            .collect(),
-        Phase::ChooseCountry { .. } => Vec::new(),
+    let map = &game.map;
+    let player = match *phase {
+        Phase::Playing { player } => Some(player),
+        Phase::ChooseCountry { .. } => None,
     };
-    let h = if enemies.is_empty() { 90.0 } else { 118.0 };
-    ui.panel(Rect::new(0.0, 0.0, 440.0, h));
+    let enemies: Vec<&str> = player.map_or_else(Vec::new, |p| {
+        game.diplomacy
+            .enemies(p)
+            .map(|e| map.country(e).name.as_str())
+            .collect()
+    });
+    let others: Vec<&str> = match session {
+        Session::Local => Vec::new(),
+        Session::Remote { .. } => game
+            .players
+            .iter()
+            .filter(|&&c| Some(c) != player)
+            .map(|&c| map.country(c).name.as_str())
+            .collect(),
+    };
+    let mut lines: Vec<(String, Color)> = Vec::new();
+    if let Session::Remote { you, .. } = session {
+        let role = if you.host {
+            "Multiplayer (host)"
+        } else {
+            "Multiplayer"
+        };
+        let text = if others.is_empty() {
+            format!("{role}, no other players yet")
+        } else {
+            format!("{role} with: {}", others.join(", "))
+        };
+        lines.push((text, Color::new(0.5, 0.8, 1.0, 1.0)));
+    }
     if !enemies.is_empty() {
         let text = format!("At war with: {}", enemies.join(", "));
-        draw_text(&text, 10.0, 106.0, 18.0, Color::new(1.0, 0.4, 0.35, 1.0));
+        lines.push((text, Color::new(1.0, 0.4, 0.35, 1.0)));
+    }
+    let h = 90.0 + lines.len() as f32 * 28.0;
+    ui.panel(Rect::new(0.0, 0.0, 440.0, h));
+    for (i, (text, color)) in lines.iter().enumerate() {
+        draw_text(text, 10.0, 106.0 + i as f32 * 28.0, 18.0, *color);
     }
     draw_text(&format!("FPS: {}", get_fps()), 10.0, 22.0, 20.0, GRAY);
 
-    match *phase {
-        Phase::ChooseCountry { .. } => {
+    match player {
+        None => {
             draw_text("Choose your country", 10.0, 50.0, 24.0, YELLOW);
         }
-        Phase::Playing { player } => {
+        Some(player) => {
             let c = map.country(player);
             draw_rectangle(10.0, 33.0, 22.0, 22.0, c.color);
             draw_rectangle_lines(10.0, 33.0, 22.0, 22.0, 1.0, WHITE);
@@ -453,7 +521,14 @@ fn draw_selection_panel(
 
 /// Top-right panel under the clock: industry, training progress, the
 /// reinforce/train slider and which front new divisions join.
-fn draw_production(ui: &mut Ui, production: &mut Production, units: &Units, player: CountryId) {
+/// Returns the commands for what the player changed.
+fn draw_production(
+    ui: &mut Ui,
+    production: &Production,
+    units: &Units,
+    player: CountryId,
+) -> Vec<Command> {
+    let mut commands = Vec::new();
     const W: f32 = 380.0;
     const H: f32 = 144.0;
     let x = screen_width() - W;
@@ -505,7 +580,7 @@ fn draw_production(ui: &mut Ui, production: &mut Production, units: &Units, play
         share,
     );
     if new_share != share {
-        production.set_reinforce_share(player, new_share);
+        commands.push(Command::SetReinforceShare(new_share));
     }
 
     // Which front newly trained divisions join; click to switch.
@@ -520,19 +595,15 @@ fn draw_production(ui: &mut Ui, production: &mut Production, units: &Units, play
         } else {
             Front::Attack
         };
-        production.set_new_front(player, other);
+        commands.push(Command::SetNewFront(other));
     }
+    commands
 }
 
 /// Bottom-center panel about another country. Returns true when the
 /// player clicks "Declare war".
-fn draw_country_panel(
-    ui: &mut Ui,
-    map: &Map,
-    diplomacy: &Diplomacy,
-    player: CountryId,
-    other: CountryId,
-) -> bool {
+fn draw_country_panel(ui: &mut Ui, game: &Game, player: CountryId, other: CountryId) -> bool {
+    let (map, diplomacy) = (&game.map, &game.diplomacy);
     const W: f32 = 380.0;
     const H: f32 = 116.0;
     let x = (screen_width() - W) / 2.0;
@@ -542,7 +613,10 @@ fn draw_country_panel(
     draw_rectangle(x + 16.0, y + 16.0, 26.0, 26.0, c.color);
     draw_rectangle_lines(x + 16.0, y + 16.0, 26.0, 26.0, 1.0, WHITE);
     draw_text(&c.name, x + 54.0, y + 38.0, 26.0, WHITE);
-    let provinces = format!("{} provinces", map.province_count(other));
+    let mut provinces = format!("{} provinces", map.province_count(other));
+    if game.players.contains(&other) {
+        provinces.push_str("   played by a person");
+    }
     draw_text(&provinces, x + 16.0, y + 64.0, 18.0, LIGHTGRAY);
 
     if diplomacy.at_war(player, other) {
@@ -554,43 +628,145 @@ fn draw_country_panel(
     }
 }
 
-/// Bottom panel for picking a country. Returns the country once confirmed.
-/// The map selection screen, shown before anything else. Runs its own
-/// frames until the player picks a map.
-async fn choose_scenario(ui: &mut Ui) -> &'static Scenario {
-    const W: f32 = 460.0;
-    const ROW_H: f32 = 64.0;
+/// What the start screen chose.
+enum Start {
+    /// Single player on `SCENARIOS[index]`.
+    Local(usize),
+    Multiplayer,
+}
+
+/// The start screen, shown before anything else: single player (then its
+/// map) or multiplayer. Runs its own frames until the player picks.
+async fn choose_start(ui: &mut Ui) -> Start {
+    // Picking a single player map, after choosing single player.
+    let mut choosing_map = false;
     loop {
         ui.begin_frame();
         clear_background(Color::from_rgba(20, 30, 45, 255));
-        let h = 70.0 + SCENARIOS.len() as f32 * (ROW_H + 10.0) + 10.0;
-        let x = (screen_width() - W) / 2.0;
-        let y = (screen_height() - h) / 2.0;
-        ui.panel(Rect::new(x, y, W, h));
-        draw_text("Choose a map", x + 20.0, y + 44.0, 30.0, YELLOW);
-        let mut chosen = None;
-        for (i, s) in SCENARIOS.iter().enumerate() {
-            let row = Rect::new(
-                x + 20.0,
-                y + 70.0 + i as f32 * (ROW_H + 10.0),
-                W - 40.0,
-                ROW_H,
-            );
-            if ui.button(row, "") {
-                chosen = Some(s);
+        if choosing_map {
+            let mut rows: Vec<(String, String)> = SCENARIOS
+                .iter()
+                .map(|s| {
+                    let detail =
+                        format!("{}  -  starts {}", s.description, s.start.day_month_year());
+                    (s.name.to_owned(), detail)
+                })
+                .collect();
+            rows.push(("Back".to_owned(), String::new()));
+            match draw_menu(ui, "Choose a map", &rows, None) {
+                Some(i) if i < SCENARIOS.len() => return Start::Local(i),
+                Some(_) => choosing_map = false,
+                None => {}
             }
-            draw_text(s.name, row.x + 16.0, row.y + 28.0, 24.0, WHITE);
-            let detail = format!("{}  -  starts {}", s.description, s.start.day_month_year());
-            draw_text(&detail, row.x + 16.0, row.y + 50.0, 18.0, LIGHTGRAY);
-        }
-        if let Some(s) = chosen {
-            return s;
+        } else {
+            let rows = [
+                ("Single player".to_owned(), "Play against the AI".to_owned()),
+                (
+                    "Multiplayer".to_owned(),
+                    "Join the game on this server".to_owned(),
+                ),
+            ];
+            match draw_menu(ui, "hoi6", &rows, None) {
+                Some(0) => choosing_map = true,
+                Some(_) => return Start::Multiplayer,
+                None => {}
+            }
         }
         next_frame().await;
     }
 }
 
-fn draw_country_picker(ui: &mut Ui, map: &Map, candidate: Option<CountryId>) -> Option<CountryId> {
+/// Connects to the server and waits until there is a game, letting the
+/// host choose its map. Returns our copy of the game, or `None` if the
+/// player went back.
+async fn join_multiplayer(ui: &mut Ui) -> Option<(Game, You)> {
+    net::connect();
+    let mut host = None;
+    loop {
+        while let Some(bytes) = net::recv() {
+            match protocol::decode(&bytes) {
+                Some(ServerMsg::Lobby { host: h }) => host = Some(h),
+                Some(ServerMsg::State(snapshot)) => {
+                    let you = snapshot.you;
+                    return Some((snapshot.into_game(), you));
+                }
+                None => {}
+            }
+        }
+        ui.begin_frame();
+        clear_background(Color::from_rgba(20, 30, 45, 255));
+        let back = [("Back".to_owned(), String::new())];
+        let state = net::state();
+        if state == NetState::Closed {
+            if draw_menu(ui, "Can't reach the multiplayer server", &back, None).is_some() {
+                return None;
+            }
+        } else if host == Some(true) {
+            let rows: Vec<(String, String)> = SCENARIOS
+                .iter()
+                .map(|s| (s.name.to_owned(), s.description.to_owned()))
+                .collect();
+            let note = "You are the host: you choose the map and set the speed";
+            if let Some(i) = draw_menu(ui, "Choose a map for everyone", &rows, Some(note)) {
+                net::send(&protocol::encode(&ClientMsg::ChooseMap(i)));
+            }
+        } else {
+            let title = if host.is_some() {
+                "Waiting for the host to choose a map"
+            } else {
+                "Connecting..."
+            };
+            draw_menu(ui, title, &[], None);
+        }
+        next_frame().await;
+    }
+}
+
+/// A centered panel with a title, an optional note, and a button per row
+/// (name, detail). Returns the clicked row.
+fn draw_menu(
+    ui: &mut Ui,
+    title: &str,
+    rows: &[(String, String)],
+    note: Option<&str>,
+) -> Option<usize> {
+    const W: f32 = 520.0;
+    const ROW_H: f32 = 64.0;
+    let note_h = if note.is_some() { 28.0 } else { 0.0 };
+    let h = 70.0 + note_h + rows.len() as f32 * (ROW_H + 10.0) + 10.0;
+    let x = (screen_width() - W) / 2.0;
+    let y = (screen_height() - h) / 2.0;
+    ui.panel(Rect::new(x, y, W, h));
+    draw_text(title, x + 20.0, y + 44.0, 30.0, YELLOW);
+    if let Some(note) = note {
+        draw_text(note, x + 20.0, y + 76.0, 18.0, LIGHTGRAY);
+    }
+    let mut chosen = None;
+    for (i, (name, detail)) in rows.iter().enumerate() {
+        let row = Rect::new(
+            x + 20.0,
+            y + 70.0 + note_h + i as f32 * (ROW_H + 10.0),
+            W - 40.0,
+            ROW_H,
+        );
+        if ui.button(row, "") {
+            chosen = Some(i);
+        }
+        let name_y = if detail.is_empty() { 40.0 } else { 28.0 };
+        draw_text(name, row.x + 16.0, row.y + name_y, 24.0, WHITE);
+        draw_text(detail, row.x + 16.0, row.y + 50.0, 18.0, LIGHTGRAY);
+    }
+    chosen
+}
+
+/// Bottom panel for picking a country. Returns the country once confirmed;
+/// countries other people play (`taken`) can't be picked.
+fn draw_country_picker(
+    ui: &mut Ui,
+    map: &Map,
+    candidate: Option<CountryId>,
+    taken: impl Fn(CountryId) -> bool,
+) -> Option<CountryId> {
     const W: f32 = 460.0;
     const H: f32 = 130.0;
     let x = (screen_width() - W) / 2.0;
@@ -620,6 +796,11 @@ fn draw_country_picker(ui: &mut Ui, map: &Map, candidate: Option<CountryId>) -> 
         LIGHTGRAY,
     );
 
+    if taken(id) {
+        let note = "Another player plays this country";
+        draw_text(note, x + 20.0, y + 108.0, 22.0, ORANGE);
+        return None;
+    }
     let clicked = ui.button(
         Rect::new(x + 20.0, y + 84.0, W - 40.0, 34.0),
         &format!("Play as {}  (Enter)", c.name),
@@ -627,7 +808,8 @@ fn draw_country_picker(ui: &mut Ui, map: &Map, candidate: Option<CountryId>) -> 
     (clicked || is_key_pressed(KeyCode::Enter)).then_some(id)
 }
 
-fn draw_clock(ui: &mut Ui, clock: &Clock) {
+/// `controls`: whether this player may pause and change the speed.
+fn draw_clock(ui: &mut Ui, clock: &Clock, controls: bool) {
     const W: f32 = 380.0;
     let x = screen_width() - W;
     ui.panel(Rect::new(x, 0.0, W, 86.0));
@@ -643,7 +825,33 @@ fn draw_clock(ui: &mut Ui, clock: &Clock) {
     // How fast time runs, in real seconds per game day.
     let rate = format!("1 day = {} s", trim_number(clock.seconds_per_day()));
     draw_text(&rate, x + 10.0, 76.0, 18.0, LIGHTGRAY);
-    draw_text("Space / + / -", x + W - 110.0, 76.0, 16.0, GRAY);
+    if controls {
+        draw_text("Space / + / -", x + W - 110.0, 76.0, 16.0, GRAY);
+    } else {
+        draw_text("Host sets speed", x + W - 124.0, 76.0, 16.0, GRAY);
+    }
+}
+
+/// Banner across the top when the multiplayer connection is lost.
+fn draw_disconnected(ui: &mut Ui) {
+    const W: f32 = 520.0;
+    let x = (screen_width() - W) / 2.0;
+    let y = screen_height() / 2.0 - 40.0;
+    ui.panel(Rect::new(x, y, W, 80.0));
+    draw_text(
+        "Disconnected from the server",
+        x + 20.0,
+        y + 36.0,
+        28.0,
+        ORANGE,
+    );
+    draw_text(
+        "Reload the page to join again",
+        x + 20.0,
+        y + 62.0,
+        18.0,
+        LIGHTGRAY,
+    );
 }
 
 /// Formats a number with up to two decimals and no trailing zeros:

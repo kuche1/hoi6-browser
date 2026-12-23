@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 /// In-game hours that pass per real second, for speeds 1 to 5.
 const HOURS_PER_SECOND: [f32; 5] = [4.0, 8.0, 16.0, 32.0, 96.0];
 
@@ -24,7 +26,7 @@ const MONTH_NAMES: [&str; 12] = [
     "December",
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Date {
     pub year: i32,
     /// 1..=12
@@ -104,6 +106,7 @@ impl fmt::Display for Date {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Clock {
     pub date: Date,
     /// 1..=5

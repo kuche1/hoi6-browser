@@ -30,17 +30,21 @@ const ATTACK_MIN_ORG: f32 = 0.9 * MAX_ORG;
 /// only with at least this many times the defenders' organization.
 const JOINT_ODDS: f32 = 1.5;
 
-pub fn run(units: &mut Units, map: &Map, diplomacy: &Diplomacy, player: CountryId) {
-    let countries: Vec<CountryId> = map
+/// Runs every country at war: the AI ones fully, and for the countries
+/// in `players` only the divisions they assigned to the front.
+pub fn run(units: &mut Units, map: &Map, diplomacy: &Diplomacy, players: &[CountryId]) {
+    let at_war: Vec<CountryId> = map
         .countries()
         .map(|(id, _)| id)
-        .filter(|&id| id != player && diplomacy.enemies(id).next().is_some())
+        .filter(|&id| diplomacy.enemies(id).next().is_some())
         .collect();
-    for country in countries {
-        run_country(units, map, diplomacy, country, Mode::Ai);
-    }
-    if diplomacy.enemies(player).next().is_some() {
-        run_country(units, map, diplomacy, player, Mode::PlayerFront);
+    for country in at_war {
+        let mode = if players.contains(&country) {
+            Mode::PlayerFront
+        } else {
+            Mode::Ai
+        };
+        run_country(units, map, diplomacy, country, mode);
     }
 }
 
@@ -243,7 +247,7 @@ mod tests {
         let (map, a, b, diplomacy) = setup();
         let mut units = Units::default();
         let id = units.add(b, HexCoord::new(5, 0));
-        run(&mut units, &map, &diplomacy, a);
+        run(&mut units, &map, &diplomacy, &[a]);
         assert_eq!(
             units.get(id).unwrap().path.last(),
             Some(&HexCoord::new(2, 0))
@@ -255,7 +259,7 @@ mod tests {
         let (map, a, b, diplomacy) = setup();
         let mut units = Units::default();
         let id = units.add(b, HexCoord::new(2, 0));
-        run(&mut units, &map, &diplomacy, a);
+        run(&mut units, &map, &diplomacy, &[a]);
         assert_eq!(units.get(id).unwrap().path, vec![HexCoord::new(1, 0)]);
     }
 
@@ -266,7 +270,7 @@ mod tests {
         let id = units.add(b, HexCoord::new(2, 0));
         for hour in 0..30 {
             if hour % HOURS_BETWEEN_RUNS == 0 {
-                run(&mut units, &map, &diplomacy, a);
+                run(&mut units, &map, &diplomacy, &[a]);
             }
             units.tick(&mut map, &diplomacy);
         }
@@ -280,7 +284,7 @@ mod tests {
         let mut units = Units::default();
         units.add(a, HexCoord::new(1, 0));
         let id = units.add(b, HexCoord::new(2, 0));
-        run(&mut units, &map, &diplomacy, a);
+        run(&mut units, &map, &diplomacy, &[a]);
         assert!(units.get(id).unwrap().path.is_empty());
     }
 
@@ -292,7 +296,7 @@ mod tests {
         units.add(a, HexCoord::new(1, 0));
         let x = units.add(b, HexCoord::new(2, 0));
         let y = units.add(b, HexCoord::new(2, 0));
-        run(&mut units, &map, &diplomacy, a);
+        run(&mut units, &map, &diplomacy, &[a]);
         assert_eq!(units.get(x).unwrap().path, vec![HexCoord::new(1, 0)]);
         assert_eq!(units.get(y).unwrap().path, vec![HexCoord::new(1, 0)]);
     }
@@ -307,14 +311,14 @@ mod tests {
         units.set_front(free, Front::Off);
         // An empty enemy province next door: AI divisions would take it,
         // player front divisions only man the border.
-        run(&mut units, &map, &diplomacy, a);
+        run(&mut units, &map, &diplomacy, &[a]);
         assert_eq!(units.get(front).unwrap().path, vec![HexCoord::new(1, 0)]);
         assert!(units.get(free).unwrap().path.is_empty());
 
         let mut units2 = Units::default();
         let on_border = units2.add(a, HexCoord::new(1, 0));
         units2.set_front(on_border, Front::Hold);
-        run(&mut units2, &map, &diplomacy, a);
+        run(&mut units2, &map, &diplomacy, &[a]);
         assert!(units2.get(on_border).unwrap().path.is_empty(), "no attack");
     }
 
@@ -324,7 +328,7 @@ mod tests {
         let mut units = Units::default();
         let id = units.add(a, HexCoord::new(1, 0));
         units.set_front(id, Front::Attack);
-        run(&mut units, &map, &diplomacy, a);
+        run(&mut units, &map, &diplomacy, &[a]);
         assert_eq!(units.get(id).unwrap().path, vec![HexCoord::new(2, 0)]);
     }
 
@@ -341,7 +345,7 @@ mod tests {
         let mut units = Units::default();
         let id = units.add(a, HexCoord::new(0, 0));
         units.set_front(id, Front::Attack);
-        run(&mut units, &map, &diplomacy, a);
+        run(&mut units, &map, &diplomacy, &[a]);
         assert_eq!(
             units.get(id).unwrap().path.last(),
             Some(&HexCoord::new(3, 0))
@@ -354,7 +358,7 @@ mod tests {
         let mut units = Units::default();
         let player_div = units.add(a, HexCoord::new(0, 0));
         let peaceful = units.add(b, HexCoord::new(5, 0));
-        run(&mut units, &map, &Diplomacy::default(), a);
+        run(&mut units, &map, &Diplomacy::default(), &[a]);
         assert!(units.get(player_div).unwrap().path.is_empty());
         assert!(units.get(peaceful).unwrap().path.is_empty());
     }

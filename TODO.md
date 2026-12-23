@@ -15,3 +15,7 @@
 - [x] Countries with islands (e.g. Denmark) can't be fully conquered: walkable shallows now link every island.
 - [ ] Naval movement (ships, transports); for now islands are reached over shallows.
 - [ ] No game-over screen when the player loses all their land.
+- [x] Multiplayer: `./run.sh PORT` runs the server; the first player is the host (map, pause, speed).
+- [ ] Multiplayer: the game ends only when everyone leaves; the host can't start a new one while others play.
+- [ ] Multiplayer: a player who reloads the page has to pick their country again (it's free for anyone meanwhile).
+- [ ] Multiplayer: no player names or chat.

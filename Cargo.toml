@@ -3,5 +3,11 @@ name = "hoi6-browser"
 version = "0.1.0"
 edition = "2024"
 
+[workspace]
+members = [".", "server"]
+
 [dependencies]
-macroquad = "0.4"
+# No audio: the game has none, and it would make the server need ALSA.
+macroquad = { version = "0.4", default-features = false }
+postcard = { version = "1", features = ["use-std"] }
+serde = { version = "1", features = ["derive"] }

@@ -4,6 +4,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
 use macroquad::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use crate::camera::Camera;
 use crate::diplomacy::Diplomacy;
@@ -54,10 +55,9 @@ pub fn move_hours(terrain: Terrain) -> Option<u32> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DivisionId(u32);
 
-#[cfg(test)]
 impl DivisionId {
     pub fn from_raw(n: u32) -> Self {
         Self(n)
@@ -65,7 +65,7 @@ impl DivisionId {
 }
 
 /// What the player has handed a division over to (see `ai::run`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
 pub enum Front {
     /// Only the player's own orders.
     #[default]
@@ -77,7 +77,7 @@ pub enum Front {
     Attack,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Division {
     pub id: DivisionId,
     pub owner: CountryId,
@@ -126,7 +126,7 @@ impl Division {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Units {
     divisions: Vec<Division>,
     next_id: u32,

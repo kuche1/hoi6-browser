@@ -11,6 +11,41 @@
 <body>
     <canvas id="glcanvas" tabindex="1" oncontextmenu="return false"></canvas>
     <script src="mq_js_bundle.js"></script>
+    <script>
+        // Multiplayer: a WebSocket to /ws next to this page (see src/net.rs).
+        var net = { ws: null, state: 2, inbox: [] };
+        miniquad_add_plugin({
+            name: "hoi6_net",
+            version: 1,
+            register_plugin: function (importObject) {
+                importObject.env.net_connect = function () {
+                    var url = new URL("ws", location.href);
+                    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+                    net.state = 0;
+                    net.inbox = [];
+                    net.ws = new WebSocket(url);
+                    net.ws.binaryType = "arraybuffer";
+                    net.ws.onopen = function () { net.state = 1; };
+                    net.ws.onclose = function () { net.state = 2; };
+                    net.ws.onerror = function () { net.state = 2; };
+                    net.ws.onmessage = function (e) { net.inbox.push(new Uint8Array(e.data)); };
+                };
+                importObject.env.net_state = function () { return net.state; };
+                importObject.env.net_send = function (ptr, len) {
+                    if (net.state === 1) {
+                        net.ws.send(new Uint8Array(wasm_memory.buffer, ptr, len).slice());
+                    }
+                };
+                importObject.env.net_recv_len = function () {
+                    return net.inbox.length ? net.inbox[0].length : -1;
+                };
+                importObject.env.net_recv = function (ptr) {
+                    var msg = net.inbox.shift();
+                    new Uint8Array(wasm_memory.buffer, ptr, msg.length).set(msg);
+                };
+            },
+        });
+    </script>
     <script>load("hoi6-browser.wasm");</script>
     <script>
         // The game only hears mouse releases on its canvas; pass on ones

@@ -15,6 +15,7 @@
 use std::collections::HashMap;
 
 use macroquad::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use crate::camera::Camera;
 use crate::hex::HexCoord;
@@ -101,7 +102,7 @@ pub enum MapMode {
 }
 
 /// Index into [`Map::countries`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct CountryId(u16);
 
 impl CountryId {
@@ -110,7 +111,6 @@ impl CountryId {
         usize::from(self.0)
     }
 
-    #[cfg(test)]
     pub fn from_raw(n: u16) -> Self {
         Self(n)
     }
@@ -143,6 +143,9 @@ pub struct Map {
     countries: Vec<Country>,
     provinces: Vec<Province>,
     borders: Vec<BorderEdge>,
+    /// Provinces whose owner changed since `take_owner_changes`, if
+    /// tracking is on (see `track_owner_changes`).
+    owner_changes: Option<Vec<u32>>,
 }
 
 impl Map {
@@ -252,6 +255,7 @@ impl Map {
             countries,
             provinces,
             borders: Vec::new(),
+            owner_changes: None,
         };
         map.borders = map.compute_borders();
         Ok(map)
@@ -293,6 +297,55 @@ impl Map {
         let p = &mut self.provinces[(coord.row * self.width + coord.col) as usize];
         if p.owner.is_some() && p.owner != Some(owner) {
             p.owner = Some(owner);
+            self.borders = self.compute_borders();
+            if let Some(changes) = &mut self.owner_changes {
+                changes.push((coord.row * self.width + coord.col) as u32);
+            }
+        }
+    }
+
+    /// Starts recording owner changes, for `take_owner_changes`.
+    pub fn track_owner_changes(&mut self) {
+        self.owner_changes.get_or_insert_with(Vec::new);
+    }
+
+    /// The (province index, new owner) of every owner change since the
+    /// last call; empty unless tracking is on.
+    pub fn take_owner_changes(&mut self) -> Vec<(u32, CountryId)> {
+        let Some(changes) = &mut self.owner_changes else {
+            return Vec::new();
+        };
+        let mut indices = std::mem::take(changes);
+        indices.sort_unstable();
+        indices.dedup();
+        indices
+            .into_iter()
+            .filter_map(|i| Some((i, self.provinces[i as usize].owner?)))
+            .collect()
+    }
+
+    /// Every land province's (index, owner).
+    pub fn owners(&self) -> Vec<(u32, CountryId)> {
+        (0..)
+            .zip(&self.provinces)
+            .filter_map(|(i, p)| Some((i, p.owner?)))
+            .collect()
+    }
+
+    /// Applies owners from `owners` or `take_owner_changes` elsewhere.
+    /// Indices of sea or out of range are ignored.
+    pub fn set_owners(&mut self, owners: &[(u32, CountryId)]) {
+        let mut changed = false;
+        for &(i, owner) in owners {
+            let known = owner.index() < self.countries.len();
+            if let Some(p) = self.provinces.get_mut(i as usize).filter(|_| known) {
+                if p.owner.is_some() && p.owner != Some(owner) {
+                    p.owner = Some(owner);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
             self.borders = self.compute_borders();
         }
     }

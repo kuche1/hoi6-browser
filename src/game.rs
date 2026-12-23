@@ -1,0 +1,204 @@
+//! A whole running game: everything that changes while playing, and the
+//! commands players change it with. Single player runs one in the
+//! browser; in multiplayer the server runs it and browsers keep a copy.
+
+use serde::{Deserialize, Serialize};
+
+use crate::ai;
+use crate::clock::Clock;
+use crate::diplomacy::Diplomacy;
+use crate::hex::HexCoord;
+use crate::map::{CountryId, Map};
+use crate::production::Production;
+use crate::scenario::SCENARIOS;
+use crate::units::{self, DivisionId, Front, Units};
+
+/// Something a player does. Each applies to the player's own country and
+/// divisions only (see `Game::apply`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Command {
+    /// Walk to `target`, or with `append` add it after the current route.
+    /// Takes the divisions off the front.
+    Move {
+        ids: Vec<DivisionId>,
+        target: HexCoord,
+        append: bool,
+    },
+    /// Stop and stay, off the front.
+    Halt {
+        ids: Vec<DivisionId>,
+    },
+    SetFront {
+        ids: Vec<DivisionId>,
+        front: Front,
+    },
+    SetReinforceShare(f32),
+    SetNewFront(Front),
+    DeclareWar(CountryId),
+    TogglePause,
+    Faster,
+    Slower,
+}
+
+impl Command {
+    /// Pause and speed: in multiplayer only the host may use these.
+    pub fn is_clock(&self) -> bool {
+        matches!(self, Self::TogglePause | Self::Faster | Self::Slower)
+    }
+}
+
+pub struct Game {
+    /// Index into `SCENARIOS`.
+    pub scenario: usize,
+    pub map: Map,
+    pub units: Units,
+    pub production: Production,
+    pub diplomacy: Diplomacy,
+    pub clock: Clock,
+    /// Countries people play; the AI only moves their front divisions.
+    pub players: Vec<CountryId>,
+    hours_until_ai: u32,
+}
+
+impl Game {
+    /// A fresh game on `SCENARIOS[scenario]`, paused at its start date.
+    pub fn new(scenario: usize) -> Self {
+        let s = &SCENARIOS[scenario];
+        let map = Map::parse(s.data).expect("bundled map is valid");
+        Self {
+            scenario,
+            units: Units::spawn_initial(&map),
+            production: Production::new(&map),
+            diplomacy: Diplomacy::default(),
+            clock: Clock::new(s.start),
+            players: Vec::new(),
+            hours_until_ai: 0,
+            map,
+        }
+    }
+
+    /// Carries out `command` for the player of `country`. Divisions that
+    /// aren't `country`'s are left alone.
+    pub fn apply(&mut self, country: CountryId, command: Command) {
+        match command {
+            Command::Move {
+                ids,
+                target,
+                append,
+            } => {
+                for id in self.own(country, ids) {
+                    self.units.set_front(id, Front::Off);
+                    if append {
+                        self.units
+                            .order_move_append(&self.map, &self.diplomacy, id, target);
+                    } else {
+                        self.units
+                            .order_move(&self.map, &self.diplomacy, id, target);
+                    }
+                }
+            }
+            Command::Halt { ids } => {
+                for id in self.own(country, ids) {
+                    self.units.halt(id);
+                    self.units.set_front(id, Front::Off);
+                }
+            }
+            Command::SetFront { ids, front } => {
+                for id in self.own(country, ids) {
+                    self.units.set_front(id, front);
+                }
+            }
+            Command::SetReinforceShare(share) => {
+                if share.is_finite() {
+                    self.production
+                        .set_reinforce_share(country, share.clamp(0.0, 1.0));
+                }
+            }
+            Command::SetNewFront(front) => self.production.set_new_front(country, front),
+            Command::DeclareWar(target) => {
+                if target.index() < self.map.countries().count() {
+                    self.diplomacy.declare_war(country, target);
+                }
+            }
+            Command::TogglePause => self.clock.toggle_pause(),
+            Command::Faster => self.clock.faster(),
+            Command::Slower => self.clock.slower(),
+        }
+    }
+
+    /// The divisions among `ids` that belong to `country`.
+    fn own(&self, country: CountryId, ids: Vec<DivisionId>) -> Vec<DivisionId> {
+        ids.into_iter()
+            .filter(|&id| self.units.get(id).is_some_and(|d| d.owner == country))
+            .collect()
+    }
+
+    /// Lets `dt` real seconds pass. Returns how many game hours passed.
+    pub fn advance(&mut self, dt: f32) -> u32 {
+        let hours = self.clock.update(dt);
+        for _ in 0..hours {
+            self.tick_hour();
+        }
+        hours
+    }
+
+    fn tick_hour(&mut self) {
+        if self.hours_until_ai == 0 {
+            ai::run(&mut self.units, &self.map, &self.diplomacy, &self.players);
+            self.hours_until_ai = ai::HOURS_BETWEEN_RUNS;
+        }
+        self.hours_until_ai -= 1;
+        for (country, strength) in self.units.tick(&mut self.map, &self.diplomacy) {
+            self.production.add_captured(country, strength);
+        }
+        self.production.tick(&self.map, &mut self.units);
+        units::defeat_landless_countries(&self.map, &mut self.diplomacy, &mut self.units);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn find(game: &Game, name: &str) -> CountryId {
+        game.map
+            .countries()
+            .find(|(_, c)| c.name == name)
+            .unwrap()
+            .0
+    }
+
+    #[test]
+    fn players_only_command_their_own_divisions() {
+        let mut game = Game::new(0);
+        let germany = find(&game, "Germany");
+        let poland = find(&game, "Poland");
+        let polish = game.units.iter().find(|d| d.owner == poland).unwrap().id;
+        game.apply(
+            germany,
+            Command::SetFront {
+                ids: vec![polish],
+                front: Front::Attack,
+            },
+        );
+        assert_eq!(game.units.get(polish).unwrap().front, Front::Hold);
+        game.apply(
+            poland,
+            Command::SetFront {
+                ids: vec![polish],
+                front: Front::Attack,
+            },
+        );
+        assert_eq!(game.units.get(polish).unwrap().front, Front::Attack);
+    }
+
+    #[test]
+    fn advance_runs_the_clock() {
+        let mut game = Game::new(0);
+        let start = game.clock.date;
+        assert_eq!(game.advance(10.0), 0, "starts paused");
+        game.apply(find(&game, "Germany"), Command::TogglePause);
+        assert!(game.advance(10.0) > 0);
+        assert!(game.clock.date > start);
+    }
+}

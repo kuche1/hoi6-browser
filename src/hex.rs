@@ -4,11 +4,12 @@
 //! See <https://www.redblobgames.com/grids/hexagons/> for the formulas.
 
 use macroquad::math::Vec2;
+use serde::{Deserialize, Serialize};
 
 const SQRT_3: f32 = 1.732_050_8;
 
 /// Position of a hex in the rectangular map: column and row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct HexCoord {
     pub col: i32,
     pub row: i32,

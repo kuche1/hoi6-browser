@@ -4,7 +4,7 @@
 //! The list stays while you click rows in it to pick a subset, which is
 //! how a stack is split.
 
-use crate::units::DivisionId;
+use hoi6_browser::units::DivisionId;
 
 #[derive(Debug, Default)]
 pub struct Selection {
