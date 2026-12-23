@@ -653,8 +653,15 @@ impl Units {
             let Some(&next) = d.path.first() else {
                 continue;
             };
-            let (from, mut to) = (to_screen(d.pos), to_screen(next));
-            let mut start = from + counter_exit(to - from, w, h);
+            let (from, center) = (to_screen(d.pos), to_screen(next));
+            let mut start = from + counter_exit(center - from, w, h);
+            // Stop at the edge of a counter standing in the target, so
+            // the head isn't hidden on it.
+            let mut to = if occ.contains_key(&next) {
+                center + counter_exit(from - center, w, h)
+            } else {
+                center
+            };
             // Two provinces attacking or moving into each other: shift
             // both arrows sideways (each to its own right) so they sit
             // side by side instead of on top of each other.
@@ -749,7 +756,9 @@ fn draw_arrow(from: Vec2, to: Vec2, fraction: f32, color: Color) {
     };
     let (left, right) = (base + side * head * 0.7, base - side * head * 0.7);
     draw_triangle(to, left, right, head_color);
-    draw_triangle_lines(to, left, right, 1.0, PROGRESS_BACK);
+    // Outline in the arrow's color, so an unfilled head still shows
+    // against dark counters.
+    draw_triangle_lines(to, left, right, 1.5, color);
 }
 
 /// Offset from a counter's center to where a line in direction `dir`
