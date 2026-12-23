@@ -649,8 +649,22 @@ impl Units {
         };
         let h = w * 0.62;
         let (sw, sh) = (screen_width(), screen_height());
-        for (&(pos, owner), stack) in &stacks {
-            let c = to_screen(pos);
+        // A fixed order (a HashMap's changes every frame, which made
+        // counters sharing a province flicker), and stacks of different
+        // countries in one province (e.g. an enemy walking into a tile a
+        // division is still retreating out of) placed one above the other.
+        let mut ordered: Vec<(&(HexCoord, CountryId), &Stack)> = stacks.iter().collect();
+        ordered.sort_by_key(|((pos, owner), _)| (pos.row, pos.col, *owner));
+        let mut sharing: HashMap<HexCoord, (usize, usize)> = HashMap::new();
+        for ((pos, _), _) in &ordered {
+            sharing.entry(*pos).or_default().1 += 1;
+        }
+        for (&(pos, owner), stack) in ordered {
+            let slot = sharing.get_mut(&pos).expect("counted above");
+            let (k, n) = (slot.0 as f32, slot.1 as f32);
+            slot.0 += 1;
+            let step = h + if compact { 2.0 } else { 9.0 };
+            let c = to_screen(pos) + vec2(0.0, (k - (n - 1.0) / 2.0) * step);
             if c.x < -w || c.y < -w || c.x > sw + w || c.y > sh + w {
                 continue;
             }
