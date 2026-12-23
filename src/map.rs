@@ -92,8 +92,13 @@ pub enum MapMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CountryId(u16);
 
-#[cfg(test)]
 impl CountryId {
+    /// Position in [`Map::countries`], for per-country arrays.
+    pub fn index(self) -> usize {
+        usize::from(self.0)
+    }
+
+    #[cfg(test)]
     pub fn from_raw(n: u16) -> Self {
         Self(n)
     }

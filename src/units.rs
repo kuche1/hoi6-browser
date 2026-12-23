@@ -106,6 +106,8 @@ impl Division {
 pub struct Units {
     divisions: Vec<Division>,
     next_id: u32,
+    /// Next division number per country, so names aren't reused.
+    next_number: HashMap<CountryId, u32>,
 }
 
 impl Units {
@@ -130,7 +132,9 @@ impl Units {
     pub fn add(&mut self, owner: CountryId, pos: HexCoord) -> DivisionId {
         let id = DivisionId(self.next_id);
         self.next_id += 1;
-        let number = self.divisions.iter().filter(|d| d.owner == owner).count() as u32 + 1;
+        let next = self.next_number.entry(owner).or_insert(1);
+        let number = *next;
+        *next += 1;
         self.divisions.push(Division {
             id,
             owner,

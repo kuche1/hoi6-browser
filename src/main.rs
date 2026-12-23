@@ -4,6 +4,7 @@ mod clock;
 mod diplomacy;
 mod hex;
 mod map;
+mod production;
 mod selection;
 mod ui;
 mod units;
@@ -15,6 +16,7 @@ use clock::{Clock, Date};
 use diplomacy::Diplomacy;
 use hex::HexCoord;
 use map::{CountryId, HEX_SIZE, Map, MapMode};
+use production::Production;
 use selection::Selection;
 use ui::Ui;
 use units::{DivisionId, Units};
@@ -54,6 +56,7 @@ async fn main() {
     let mut clock = Clock::new(START_DATE);
     let mut phase = Phase::ChooseCountry { candidate: None };
     let mut units = Units::spawn_initial(&map);
+    let mut production = Production::new(&map);
     let mut selection = Selection::default();
     let mut diplomacy = Diplomacy::default();
     let mut hours_until_ai: u32 = 0;
@@ -134,11 +137,12 @@ async fn main() {
             }
             for _ in 0..clock.update(get_frame_time()) {
                 if hours_until_ai == 0 {
-                    ai::run(&mut units, &map, &diplomacy, player);
+                    ai::run(&mut units, &mut production, &map, &diplomacy, player);
                     hours_until_ai = ai::HOURS_BETWEEN_RUNS;
                 }
                 hours_until_ai -= 1;
                 units.tick(&mut map, &diplomacy);
+                production.tick(&map, &mut units);
                 units::defeat_landless_countries(&map, &mut diplomacy, &mut units);
             }
             selection.retain(|id| units.get(id).is_some());
@@ -175,7 +179,14 @@ async fn main() {
                     selected = None;
                 }
             }
-            Phase::Playing { .. } => draw_clock(&mut ui, &clock),
+            Phase::Playing { player } => {
+                draw_clock(&mut ui, &clock);
+                match draw_production(&mut ui, &production, player) {
+                    Some(QueueChange::Add) => production.enqueue(player),
+                    Some(QueueChange::Remove) => production.dequeue(player),
+                    None => {}
+                }
+            }
         }
 
         next_frame().await;
@@ -302,6 +313,66 @@ fn draw_selection_panel(
         GRAY,
     );
     clicked
+}
+
+enum QueueChange {
+    Add,
+    Remove,
+}
+
+/// Top-right panel under the clock: industry and the training queue.
+fn draw_production(ui: &mut Ui, production: &Production, player: CountryId) -> Option<QueueChange> {
+    const W: f32 = 380.0;
+    const H: f32 = 104.0;
+    let x = screen_width() - W;
+    let y = 70.0;
+    ui.panel(Rect::new(x, y, W, H));
+    let industry = production.industry(player);
+    draw_text(
+        &format!("Industry  {industry:.0} / day"),
+        x + 10.0,
+        y + 24.0,
+        20.0,
+        WHITE,
+    );
+
+    let q = production.queue(player);
+    let status = match production.hours_to_next(player) {
+        Some(hours) => {
+            let days = (hours / 24.0).ceil();
+            format!("Training {} division(s), next in {days:.0} d", q.count)
+        }
+        None => "Nothing in training".to_owned(),
+    };
+    draw_text(&status, x + 10.0, y + 46.0, 18.0, LIGHTGRAY);
+    let fraction = (q.progress / production::DIVISION_COST).clamp(0.0, 1.0);
+    draw_rectangle(
+        x + 10.0,
+        y + 54.0,
+        W - 20.0,
+        6.0,
+        Color::new(0.0, 0.0, 0.0, 0.7),
+    );
+    draw_rectangle(
+        x + 10.0,
+        y + 54.0,
+        (W - 20.0) * fraction,
+        6.0,
+        Color::new(0.95, 0.7, 0.2, 1.0),
+    );
+
+    let add = ui.button(
+        Rect::new(x + 10.0, y + 68.0, W - 70.0, 28.0),
+        "Train division",
+    );
+    let remove = ui.button(Rect::new(x + W - 52.0, y + 68.0, 42.0, 28.0), "-");
+    if add {
+        Some(QueueChange::Add)
+    } else if remove {
+        Some(QueueChange::Remove)
+    } else {
+        None
+    }
 }
 
 /// Bottom-center panel about another country. Returns true when the
