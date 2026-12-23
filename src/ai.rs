@@ -92,6 +92,7 @@ fn run_country(
         .filter(|d| {
             d.owner == country
                 && (mode == Mode::Ai || d.on_front)
+                && !d.retreating
                 && !units.is_attacking(diplomacy, d)
                 && !d.path.last().is_some_and(|&dest| is_enemy(dest))
         })

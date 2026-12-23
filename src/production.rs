@@ -80,6 +80,12 @@ impl Production {
         self.reinforce_share.insert(country, share.clamp(0.0, 1.0));
     }
 
+    /// Puts captured equipment no division could use (in strength points)
+    /// toward `country`'s next division.
+    pub fn add_captured(&mut self, country: CountryId, strength: f32) {
+        *self.progress.entry(country).or_default() += strength * STRENGTH_COST;
+    }
+
     /// Hours until the next division is done at the current rate:
     /// training gets everything if no division needs reinforcing.
     pub fn hours_to_next(&self, country: CountryId, units: &Units) -> Option<f32> {
@@ -267,6 +273,14 @@ puppp
         p.set_reinforce_share(a, 1.0);
         p.tick(&map, &mut units);
         assert!((p.progress(a) - p.industry(a) / 24.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn captured_equipment_goes_to_training() {
+        let (map, a, _) = setup();
+        let mut p = Production::new(&map);
+        p.add_captured(a, 10.0);
+        assert_eq!(p.progress(a), 10.0 * STRENGTH_COST);
     }
 
     #[test]

@@ -155,7 +155,9 @@ async fn main() {
                     hours_until_ai = ai::HOURS_BETWEEN_RUNS;
                 }
                 hours_until_ai -= 1;
-                units.tick(&mut map, &diplomacy);
+                for (country, strength) in units.tick(&mut map, &diplomacy) {
+                    production.add_captured(country, strength);
+                }
                 production.tick(&map, &mut units);
                 units::defeat_landless_countries(&map, &mut diplomacy, &mut units);
             }
@@ -311,7 +313,9 @@ fn draw_selection_panel(
     let mut clicked = None;
     let mut row_y = y + 36.0;
     for d in listed.iter().take(MAX_ROWS) {
-        let orders = if units.is_attacking(diplomacy, d) {
+        let orders = if d.retreating {
+            "Retreating".to_owned()
+        } else if units.is_attacking(diplomacy, d) {
             "Attacking".to_owned()
         } else if d.on_front {
             "Front".to_owned()

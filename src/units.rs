@@ -24,6 +24,13 @@ const DEFENSE: f32 = 3.0;
 const STRENGTH_LOSS: f32 = 0.25;
 /// Organization recovered per hour out of combat.
 const ORG_REGEN: f32 = 0.5;
+/// Share of a destroyed division's remaining strength its destroyers
+/// capture as equipment.
+const CAPTURE_SHARE: f32 = 0.5;
+/// How much faster a retreating division moves than a normal one. Just a
+/// bit: a retreat into similar terrain gets away, one into clearly slower
+/// terrain is overrun by an attacker following up.
+const RETREAT_SPEED: f32 = 1.25;
 
 /// Multiplier on damage dealt to defenders in this terrain.
 fn terrain_defense(terrain: Terrain) -> f32 {
@@ -79,6 +86,11 @@ pub struct Division {
     /// Assigned to the front by the player: placed along the borders with
     /// enemies automatically (see `ai::run`).
     pub on_front: bool,
+    /// Broken and falling back to `path[0]`, a bit faster than a normal
+    /// move (see `RETREAT_SPEED`). A retreating
+    /// division doesn't defend, takes no orders, and is destroyed if an
+    /// enemy enters its province before it gets away.
+    pub retreating: bool,
 }
 
 impl Division {
@@ -148,6 +160,7 @@ impl Units {
             org: MAX_ORG,
             strength: MAX_STRENGTH,
             on_front: false,
+            retreating: false,
         });
         id
     }
@@ -178,7 +191,11 @@ impl Units {
         id: DivisionId,
         target: HexCoord,
     ) -> bool {
-        let Some(d) = self.divisions.iter_mut().find(|d| d.id == id) else {
+        let Some(d) = self
+            .divisions
+            .iter_mut()
+            .find(|d| d.id == id && !d.retreating)
+        else {
             return false;
         };
         let Some(path) = find_path(map, diplomacy, d.owner, d.pos, target) else {
@@ -201,7 +218,11 @@ impl Units {
 
     /// Stops a division where it is, cancelling its orders.
     pub fn halt(&mut self, id: DivisionId) {
-        if let Some(d) = self.divisions.iter_mut().find(|d| d.id == id) {
+        if let Some(d) = self
+            .divisions
+            .iter_mut()
+            .find(|d| d.id == id && !d.retreating)
+        {
             d.path.clear();
             d.progress = 0;
         }
@@ -224,14 +245,26 @@ impl Units {
     /// Spreads `points` of strength evenly over `country`'s damaged
     /// divisions, never above full strength. Returns the points used.
     pub fn reinforce(&mut self, country: CountryId, points: f32) -> f32 {
+        let own: Vec<usize> = (0..self.divisions.len())
+            .filter(|&i| self.divisions[i].owner == country)
+            .collect();
+        points - self.fill_evenly(&own, points)
+    }
+
+    /// Spreads `points` of strength evenly over the damaged (but alive)
+    /// divisions among `idx`, never above full strength. Returns what is
+    /// left over.
+    fn fill_evenly(&mut self, idx: &[usize], points: f32) -> f32 {
         let mut left = points;
         // A few passes, so what a nearly-full division can't take goes
         // to the others.
         for _ in 0..4 {
-            let damaged: Vec<usize> = (0..self.divisions.len())
+            let damaged: Vec<usize> = idx
+                .iter()
+                .copied()
                 .filter(|&i| {
                     let d = &self.divisions[i];
-                    d.owner == country && d.strength < MAX_STRENGTH
+                    d.strength > 0.0 && d.strength < MAX_STRENGTH
                 })
                 .collect();
             if damaged.is_empty() || left <= 0.0 {
@@ -245,7 +278,55 @@ impl Units {
                 left -= add;
             }
         }
-        points - left
+        left
+    }
+
+    /// Destroys division `victim`. `by`, the divisions that destroyed it,
+    /// capture part of its equipment: they refill first, then the rest of
+    /// their country's damaged divisions, nearest first. What nobody can
+    /// use is pushed to `captured` as (country, strength points), for
+    /// training.
+    fn destroy(&mut self, victim: usize, by: &[usize], captured: &mut Vec<(CountryId, f32)>) {
+        let v = &mut self.divisions[victim];
+        let loot = v.strength * CAPTURE_SHARE;
+        let (at, loser) = (v.pos, v.owner);
+        v.strength = 0.0;
+        let Some(&first) = by.iter().find(|&&i| self.divisions[i].strength > 0.0) else {
+            return;
+        };
+        let country = self.divisions[first].owner;
+        if country == loser {
+            return;
+        }
+        let takers: Vec<usize> = by
+            .iter()
+            .copied()
+            .filter(|&i| self.divisions[i].owner == country)
+            .collect();
+        let mut left = self.fill_evenly(&takers, loot);
+
+        let mut others: Vec<usize> = (0..self.divisions.len())
+            .filter(|&i| {
+                let d = &self.divisions[i];
+                d.owner == country
+                    && d.strength > 0.0
+                    && d.strength < MAX_STRENGTH
+                    && !takers.contains(&i)
+            })
+            .collect();
+        others.sort_by_key(|&i| (self.divisions[i].pos.distance(at), i));
+        for i in others {
+            if left <= 0.0 {
+                break;
+            }
+            let d = &mut self.divisions[i];
+            let add = left.min(MAX_STRENGTH - d.strength);
+            d.strength += add;
+            left -= add;
+        }
+        if left > 0.0 {
+            captured.push((country, left));
+        }
     }
 
     /// Removes every division of `country` (e.g. when it is defeated).
@@ -262,7 +343,11 @@ impl Units {
         id: DivisionId,
         target: HexCoord,
     ) -> bool {
-        let Some(d) = self.divisions.iter_mut().find(|d| d.id == id) else {
+        let Some(d) = self
+            .divisions
+            .iter_mut()
+            .find(|d| d.id == id && !d.retreating)
+        else {
             return false;
         };
         let from = d.path.last().copied().unwrap_or(d.pos);
@@ -294,7 +379,10 @@ impl Units {
             .into_iter()
             .flatten()
             .copied()
-            .filter(move |&i| diplomacy.at_war(country, self.divisions[i].owner))
+            .filter(move |&i| {
+                let d = &self.divisions[i];
+                !d.retreating && d.strength > 0.0 && diplomacy.at_war(country, d.owner)
+            })
     }
 
     /// Like [`Self::is_attacking`], using a precomputed occupancy.
@@ -304,11 +392,12 @@ impl Units {
         diplomacy: &Diplomacy,
         d: &Division,
     ) -> bool {
-        d.path.first().is_some_and(|&next| {
-            self.enemies_in(occ, diplomacy, d.owner, next)
-                .next()
-                .is_some()
-        })
+        !d.retreating
+            && d.path.first().is_some_and(|&next| {
+                self.enemies_in(occ, diplomacy, d.owner, next)
+                    .next()
+                    .is_some()
+            })
     }
 
     /// Whether a division of a country at war with `country` is in `coord`.
@@ -318,17 +407,23 @@ impl Units {
             .any(|d| d.pos == coord && diplomacy.at_war(country, d.owner))
     }
 
-    /// Whether division `d` is attacking: its next step holds enemies.
+    /// Whether division `d` is attacking: its next step holds enemies
+    /// that defend it (retreating ones don't).
     pub fn is_attacking(&self, diplomacy: &Diplomacy, d: &Division) -> bool {
-        d.path
-            .first()
-            .is_some_and(|&next| self.enemy_at(diplomacy, d.owner, next))
+        !d.retreating
+            && d.path.first().is_some_and(|&next| {
+                self.divisions
+                    .iter()
+                    .any(|e| e.pos == next && !e.retreating && diplomacy.at_war(d.owner, e.owner))
+            })
     }
 
     /// Advances the war by one hour: battles, retreats, movement,
-    /// occupation and recovery.
-    pub fn tick(&mut self, map: &mut Map, diplomacy: &Diplomacy) {
+    /// occupation and recovery. Returns equipment captured from destroyed
+    /// enemies that no division could use, as (country, strength points).
+    pub fn tick(&mut self, map: &mut Map, diplomacy: &Diplomacy) -> Vec<(CountryId, f32)> {
         let n = self.divisions.len();
+        let mut captured = Vec::new();
         let mut in_combat = vec![false; n];
         // Positions at the start of the hour; battles and movement are
         // decided from these.
@@ -367,9 +462,10 @@ impl Units {
             }
         }
 
-        // Broken attackers give up the attack; broken defenders retreat.
+        // Broken attackers give up the attack; broken defenders retreat,
+        // or are destroyed if there is nowhere to go.
         for i in 0..n {
-            if !in_combat[i] || self.divisions[i].org > 0.0 {
+            if !in_combat[i] || self.divisions[i].org > 0.0 || self.divisions[i].strength <= 0.0 {
                 continue;
             }
             if attacking[i] {
@@ -380,36 +476,88 @@ impl Units {
                 match self.retreat_target(map, diplomacy, i) {
                     Some(to) => {
                         let d = &mut self.divisions[i];
-                        d.pos = to;
-                        d.path.clear();
+                        d.path = vec![to];
                         d.progress = 0;
+                        d.retreating = true;
                     }
-                    // Nowhere to go: the division is destroyed.
-                    None => self.divisions[i].strength = 0.0,
+                    None => {
+                        let by = battles
+                            .get(&self.divisions[i].pos)
+                            .cloned()
+                            .unwrap_or_default();
+                        self.destroy(i, &by, &mut captured);
+                    }
                 }
             }
         }
 
-        // Movement for everyone not fighting.
-        for i in 0..n {
-            if in_combat[i] || attacking[i] {
+        // Movement for everyone not fighting; retreats first, so a
+        // retreat and a follow-up finishing in the same hour gets away.
+        let order: Vec<usize> = (0..n)
+            .filter(|&i| self.divisions[i].retreating)
+            .chain((0..n).filter(|&i| !self.divisions[i].retreating))
+            .collect();
+        for i in order {
+            if in_combat[i] || attacking[i] || self.divisions[i].strength <= 0.0 {
                 continue;
             }
-            let d = &mut self.divisions[i];
-            let Some(&next) = d.path.first() else {
+            let Some(&next) = self.divisions[i].path.first() else {
                 continue;
             };
-            d.progress += 1;
-            if d.progress >= province_cost(map, next) {
-                d.pos = next;
-                d.path.remove(0);
-                d.progress = 0;
-                // Walking into enemy land occupies it.
-                if let Some(owner) = map.owner_at(next) {
-                    if diplomacy.at_war(d.owner, owner) {
-                        map.set_owner(next, d.owner);
-                    }
+            let (owner, retreating) = (self.divisions[i].owner, self.divisions[i].retreating);
+            if retreating {
+                // Cut off: enemies got into the province it falls back to.
+                let blockers: Vec<usize> = (0..n)
+                    .filter(|&j| {
+                        let e = &self.divisions[j];
+                        e.pos == next
+                            && !e.retreating
+                            && e.strength > 0.0
+                            && diplomacy.at_war(owner, e.owner)
+                    })
+                    .collect();
+                if !blockers.is_empty() {
+                    self.destroy(i, &blockers, &mut captured);
+                    continue;
                 }
+            }
+
+            let d = &mut self.divisions[i];
+            d.progress += 1;
+            let cost = province_cost(map, next);
+            let cost = if retreating {
+                (cost as f32 / RETREAT_SPEED).ceil() as u32
+            } else {
+                cost
+            };
+            if d.progress < cost {
+                continue;
+            }
+            d.pos = next;
+            d.path.remove(0);
+            d.progress = 0;
+            if retreating {
+                d.retreating = !d.path.is_empty();
+                continue;
+            }
+            // Walking into enemy land occupies it...
+            if let Some(land) = map.owner_at(next) {
+                if diplomacy.at_war(owner, land) {
+                    map.set_owner(next, owner);
+                }
+            }
+            // ...and overruns enemies still retreating out of it.
+            let overrun: Vec<usize> = (0..n)
+                .filter(|&j| {
+                    let e = &self.divisions[j];
+                    e.pos == next
+                        && e.retreating
+                        && e.strength > 0.0
+                        && diplomacy.at_war(owner, e.owner)
+                })
+                .collect();
+            for v in overrun {
+                self.destroy(v, &[i], &mut captured);
             }
         }
 
@@ -419,10 +567,23 @@ impl Units {
             }
         }
         self.divisions.retain(|d| d.strength > 0.0);
+        captured
+    }
+
+    /// Whether a (non-retreating) enemy of `country` is about to step
+    /// into `coord`.
+    fn under_attack(&self, diplomacy: &Diplomacy, country: CountryId, coord: HexCoord) -> bool {
+        self.divisions.iter().any(|a| {
+            !a.retreating
+                && a.strength > 0.0
+                && a.path.first() == Some(&coord)
+                && diplomacy.at_war(a.owner, country)
+        })
     }
 
     /// Where division `i` can fall back to: a neighbouring province of its
-    /// own country with no enemies in it, as far from the attack as possible.
+    /// own country with no enemies in it or heading into it, as far from
+    /// the attack as possible.
     fn retreat_target(&self, map: &Map, diplomacy: &Diplomacy, i: usize) -> Option<HexCoord> {
         let d = &self.divisions[i];
         let attackers: Vec<HexCoord> = self
@@ -438,6 +599,7 @@ impl Units {
                 map.get(c)
                     .is_some_and(|p| p.owner == Some(d.owner) && move_hours(p.terrain).is_some())
                     && !self.enemy_at(diplomacy, d.owner, c)
+                    && !self.under_attack(diplomacy, d.owner, c)
             })
             .max_by_key(|&c| attackers.iter().map(|&a| a.distance(c)).sum::<i32>())
     }
@@ -921,17 +1083,72 @@ ppp~p
             "still holding"
         );
         run(&mut units, &mut map, &diplomacy, 3);
-        assert_eq!(
-            units.get(def).unwrap().pos,
-            HexCoord::new(3, 0),
-            "retreated"
-        );
+        let d = units.get(def).unwrap();
+        assert!(d.retreating, "broke and falls back");
+        assert_eq!(d.path, vec![HexCoord::new(3, 0)]);
         assert!(units.get(att).unwrap().org < MAX_ORG);
 
-        // Then the attacker walks in (24 h on plains) and takes the province.
-        run(&mut units, &mut map, &diplomacy, 24);
+        // The retreat (20 h on plains) gets away before the attacker,
+        // walking in from scratch (24 h), arrives.
+        run(&mut units, &mut map, &diplomacy, 20);
+        let d = units.get(def).expect("got away");
+        assert_eq!(d.pos, HexCoord::new(3, 0));
+        assert!(!d.retreating);
+        run(&mut units, &mut map, &diplomacy, 4);
         assert_eq!(units.get(att).unwrap().pos, HexCoord::new(2, 0));
         assert_eq!(map.owner_at(HexCoord::new(2, 0)), Some(a));
+    }
+
+    #[test]
+    fn slow_retreat_is_overrun_and_equipment_captured() {
+        // Falling back into forest takes 29 h; the attacker needs 24.
+        let (mut map, a, b, diplomacy) = front("pppf", "AAA AAA BBB BBB");
+        let mut units = Units::default();
+        let att = units.add(a, HexCoord::new(1, 0));
+        let def = units.add(b, HexCoord::new(2, 0));
+        units.order_move(&map, &diplomacy, att, HexCoord::new(2, 0));
+        let mut captured = Vec::new();
+        for _ in 0..40 {
+            captured.extend(units.tick(&mut map, &diplomacy));
+        }
+        assert!(units.get(def).is_none(), "overrun");
+        let att = units.get(att).unwrap();
+        assert_eq!(att.pos, HexCoord::new(2, 0));
+        assert_eq!(att.strength, MAX_STRENGTH, "refilled from captured gear");
+        assert!(!captured.is_empty() && captured.iter().all(|&(c, s)| c == a && s > 0.0));
+    }
+
+    #[test]
+    fn no_retreat_into_a_province_under_attack() {
+        // B's only way back, (3,0), is being attacked from (4,0).
+        let text = "size 5 1\ncountry AAA 1 1 1 A\ncountry BBB 2 2 2 B\ngrid\n\
+                    AAA AAA BBB BBB AAA\nterrain\nppppp\n";
+        let mut map = Map::parse(text).unwrap();
+        let a = map.owner_at(HexCoord::new(0, 0)).unwrap();
+        let b = map.owner_at(HexCoord::new(2, 0)).unwrap();
+        let mut diplomacy = Diplomacy::default();
+        diplomacy.declare_war(a, b);
+        let mut units = Units::default();
+        let att = units.add(a, HexCoord::new(1, 0));
+        let other = units.add(a, HexCoord::new(4, 0));
+        let def = units.add(b, HexCoord::new(2, 0));
+        units.add(b, HexCoord::new(3, 0));
+        units.order_move(&map, &diplomacy, att, HexCoord::new(2, 0));
+        units.order_move(&map, &diplomacy, other, HexCoord::new(3, 0));
+        run(&mut units, &mut map, &diplomacy, 17);
+        assert!(units.get(def).is_none(), "nowhere safe: destroyed");
+    }
+
+    #[test]
+    fn retreating_divisions_take_no_orders() {
+        let (map, a, _, diplomacy) = front("pppp", "AAA AAA BBB BBB");
+        let mut units = Units::default();
+        let id = units.add(a, HexCoord::new(1, 0));
+        units.divisions[0].retreating = true;
+        units.divisions[0].path = vec![HexCoord::new(0, 0)];
+        assert!(!units.order_move(&map, &diplomacy, id, HexCoord::new(1, 0)));
+        units.halt(id);
+        assert_eq!(units.get(id).unwrap().path, vec![HexCoord::new(0, 0)]);
     }
 
     #[test]
