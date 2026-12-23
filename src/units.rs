@@ -659,7 +659,10 @@ impl Units {
                 .enemies_in(&occ, diplomacy, d.owner, next)
                 .map(|i| self.divisions[i].org)
                 .collect();
-            if !defenders.is_empty() {
+            if d.retreating {
+                let fraction = d.step_fraction(map).unwrap_or(0.0);
+                draw_arrow(start, to, fraction, RETREAT_COLOR);
+            } else if !defenders.is_empty() {
                 // Fill shows how worn down the defenders are.
                 let avg = defenders.iter().sum::<f32>() / defenders.len() as f32;
                 draw_arrow(start, to, 1.0 - avg / MAX_ORG, ATTACK_COLOR);
@@ -690,6 +693,7 @@ const PATH_COLOR: Color = Color::new(0.1, 0.9, 0.2, 0.9);
 const PROGRESS_COLOR: Color = Color::new(0.2, 1.0, 0.3, 1.0);
 const PROGRESS_BACK: Color = Color::new(0.0, 0.0, 0.0, 0.7);
 const ATTACK_COLOR: Color = Color::new(1.0, 0.25, 0.2, 1.0);
+const RETREAT_COLOR: Color = WHITE;
 const FRONT_COLOR: Color = Color::new(0.9, 0.1, 0.1, 1.0);
 const ORG_COLOR: Color = Color::new(0.3, 0.85, 0.3, 1.0);
 const STRENGTH_COLOR: Color = Color::new(0.95, 0.7, 0.2, 1.0);
