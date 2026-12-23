@@ -29,7 +29,7 @@ fn rural_weight(terrain: Terrain) -> f32 {
         Terrain::Plains => 1.0,
         Terrain::Forest | Terrain::Hills => 0.5,
         Terrain::Marsh | Terrain::Desert | Terrain::Mountains => 0.2,
-        Terrain::Urban | Terrain::Sea => 0.0,
+        Terrain::Urban | Terrain::Sea | Terrain::Shallows => 0.0,
     }
 }
 

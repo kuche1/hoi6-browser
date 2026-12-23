@@ -11,5 +11,6 @@
 - [x] Reinforcement: lost strength never comes back.
 - [x] Retreats are instant; they should take time like a move.
 - [ ] Retreats: a broken division with no safe tile behind it is destroyed even if it isn't really surrounded.
-- [ ] Countries with islands (e.g. Denmark) can't be fully conquered: no naval movement.
+- [x] Countries with islands (e.g. Denmark) can't be fully conquered: walkable shallows now link every island.
+- [ ] Naval movement (ships, transports); for now islands are reached over shallows.
 - [ ] No game-over screen when the player loses all their land.

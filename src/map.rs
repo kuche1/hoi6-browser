@@ -22,13 +22,17 @@ use crate::hex::HexCoord;
 /// World-space size of a hex (center to corner).
 pub const HEX_SIZE: f32 = 24.0;
 
-const SEA_COLOR: Color = Color::new(0.16, 0.27, 0.45, 1.0);
+const SEA_COLOR: Color = Color::new(0.12, 0.21, 0.37, 1.0);
+const SHALLOWS_COLOR: Color = Color::new(0.18, 0.31, 0.49, 1.0);
 const BORDER_COLOR: Color = Color::new(0.08, 0.08, 0.08, 0.9);
 const GRID_COLOR: Color = Color::new(0.0, 0.0, 0.0, 0.12);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Terrain {
     Sea,
+    /// Water divisions can walk across: short gaps between landmasses.
+    /// Like sea, it belongs to no country.
+    Shallows,
     Plains,
     Forest,
     Hills,
@@ -43,6 +47,7 @@ impl Terrain {
     fn from_code(c: char) -> Option<Self> {
         Some(match c {
             '~' => Self::Sea,
+            's' => Self::Shallows,
             'p' => Self::Plains,
             'f' => Self::Forest,
             'h' => Self::Hills,
@@ -54,9 +59,15 @@ impl Terrain {
         })
     }
 
+    /// Sea or shallows: water, which no country owns.
+    pub fn is_water(self) -> bool {
+        matches!(self, Self::Sea | Self::Shallows)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Sea => "Sea",
+            Self::Shallows => "Shallows",
             Self::Plains => "Plains",
             Self::Forest => "Forest",
             Self::Hills => "Hills",
@@ -70,6 +81,7 @@ impl Terrain {
     fn color(self) -> Color {
         match self {
             Self::Sea => SEA_COLOR,
+            Self::Shallows => SHALLOWS_COLOR,
             Self::Plains => Color::from_rgba(165, 180, 100, 255),
             Self::Forest => Color::from_rgba(60, 110, 55, 255),
             Self::Hills => Color::from_rgba(160, 135, 90, 255),
@@ -225,7 +237,7 @@ impl Map {
                 let terrain =
                     Terrain::from_code(c).ok_or_else(|| err(&format!("bad terrain {c:?}")))?;
                 let p = &mut provinces[(row * width) as usize + col];
-                if (terrain == Terrain::Sea) != p.owner.is_none() {
+                if terrain.is_water() != p.owner.is_none() {
                     return Err(err(&format!(
                         "terrain {c:?} does not match owner at column {col}"
                     )));
@@ -366,8 +378,12 @@ impl Map {
                 continue;
             }
             let Some(owner) = p.owner else {
-                // Sea: overdraw slightly so no seams show between hexes.
-                draw_poly(pos.x, pos.y, 6, size + 0.5, 90.0, SEA_COLOR);
+                // Water: overdraw slightly so no seams show between hexes.
+                let mut fill = p.terrain.color();
+                if hovered == Some(p.coord) && p.terrain == Terrain::Shallows {
+                    fill = lighten(fill, 0.15);
+                }
+                draw_poly(pos.x, pos.y, 6, size + 0.5, 90.0, fill);
                 continue;
             };
             let mut fill = match mode {
@@ -447,5 +463,30 @@ mod tests {
     #[test]
     fn bundled_europe_map_loads() {
         Map::parse(include_str!("../assets/europe_modern.map")).unwrap();
+    }
+
+    #[test]
+    fn all_land_in_europe_is_connected() {
+        // Every land province can be walked to (over land and shallows)
+        // from every other one.
+        let map = Map::parse(include_str!("../assets/europe_modern.map")).unwrap();
+        let walkable = |c: HexCoord| map.get(c).is_some_and(|p| p.terrain != Terrain::Sea);
+        let land: Vec<HexCoord> = map
+            .provinces()
+            .iter()
+            .filter(|p| p.owner.is_some())
+            .map(|p| p.coord)
+            .collect();
+        let mut seen = std::collections::HashSet::from([land[0]]);
+        let mut stack = vec![land[0]];
+        while let Some(c) = stack.pop() {
+            for n in c.neighbors() {
+                if walkable(n) && seen.insert(n) {
+                    stack.push(n);
+                }
+            }
+        }
+        let cut_off: Vec<_> = land.iter().filter(|c| !seen.contains(c)).collect();
+        assert!(cut_off.is_empty(), "unreachable: {cut_off:?}");
     }
 }

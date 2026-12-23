@@ -10,7 +10,9 @@ DATA_DIR caches the downloaded source data (it is created if missing):
   - terrarium/:        AWS Terrain Tiles elevation (Terrarium encoding)
 
 Each hex gets the country whose polygon contains the hex center, and a
-terrain type from elevation and land cover sampled across the hex. The map
+terrain type from elevation and land cover sampled across the hex. Short
+sea gaps between separate landmasses become walkable shallows, and every
+island is linked to other land that way. The map
 uses a Lambert azimuthal equal-area projection centered on Europe, and the
 hex layout must match src/hex.rs (pointy-top, odd rows shifted right).
 """
@@ -55,6 +57,10 @@ LC_COLORS = {
 
 # Terrain codes written to the map file; must match Terrain::from_code in src/map.rs.
 SEA, PLAINS, FOREST, HILLS, MOUNTAINS, MARSH, DESERT, URBAN = "~pfhmwdu"
+# Sea divisions can walk across: short gaps between separate landmasses.
+SHALLOWS = "s"
+# Widest gap (in sea hexes) that becomes shallows.
+MAX_SHALLOWS_GAP = 2
 
 COLS = 110
 # Projection center (degrees).
@@ -184,6 +190,138 @@ def assign_colors(grid):
                 best, best_score = color, score
         colors[tag] = best or PALETTE[0]
     return colors
+
+
+def odd_r_to_cube(col, row):
+    x = col - (row - (row & 1)) // 2
+    return x, -x - row, row
+
+
+def cube_to_odd_r(x, _y, z):
+    return x + (z - (z & 1)) // 2, z
+
+
+def cube_round(x, y, z):
+    rx, ry, rz = round(x), round(y), round(z)
+    dx, dy, dz = abs(rx - x), abs(ry - y), abs(rz - z)
+    if dx > dy and dx > dz:
+        rx = -ry - rz
+    elif dy > dz:
+        ry = -rx - rz
+    else:
+        rz = -rx - ry
+    return rx, ry, rz
+
+
+def hex_line(a, b):
+    """Hexes strictly between a and b (odd-r (col, row) pairs)."""
+    ac, bc = odd_r_to_cube(*a), odd_r_to_cube(*b)
+    n = max(abs(ac[i] - bc[i]) for i in range(3))
+    # A tiny nudge so lines along hex edges round consistently.
+    ac = (ac[0] + 1e-6, ac[1] + 2e-6, ac[2] - 3e-6)
+    return [
+        cube_to_odd_r(*cube_round(*(ac[i] + (bc[i] - ac[i]) * k / n for i in range(3))))
+        for k in range(1, n)
+    ]
+
+
+def mark_shallows(grid, terrain):
+    """Turns sea hexes on short straight gaps between two different
+    landmasses (an island and the mainland, or two islands) into
+    shallows, then links any landmass still cut off to the nearest other
+    land with the shortest chain of shallows. Bays and coasts stay sea."""
+    rows, cols = len(grid), len(grid[0])
+    land = lambda c, r: 0 <= r < rows and 0 <= c < cols and terrain[r][c] not in (SEA, SHALLOWS)
+
+    def neighbours(c, r):
+        if r % 2 == 0:
+            deltas = [(1, 0), (-1, 0), (-1, -1), (0, -1), (-1, 1), (0, 1)]
+        else:
+            deltas = [(1, 0), (-1, 0), (0, -1), (1, -1), (0, 1), (1, 1)]
+        return [(c + dc, r + dr) for dc, dr in deltas]
+
+    # Landmasses: connected groups of land hexes.
+    mass = {}
+    for r in range(rows):
+        for c in range(cols):
+            if land(c, r) and (c, r) not in mass:
+                label = len(set(mass.values()))
+                stack = [(c, r)]
+                mass[(c, r)] = label
+                while stack:
+                    cell = stack.pop()
+                    for n in neighbours(*cell):
+                        if land(*n) and n not in mass:
+                            mass[n] = label
+                            stack.append(n)
+
+    reach = MAX_SHALLOWS_GAP + 1
+    marked = set()
+    for (c, r), m in mass.items():
+        ac = odd_r_to_cube(c, r)
+        for dr in range(-reach, reach + 1):
+            for dc in range(-reach - 1, reach + 2):
+                b = (c + dc, r + dr)
+                if not land(*b) or mass[b] <= m:
+                    continue
+                bc = odd_r_to_cube(*b)
+                if max(abs(ac[i] - bc[i]) for i in range(3)) > reach:
+                    continue
+                between = hex_line((c, r), b)
+                if between and all(terrain[y][x] == SEA for x, y in between):
+                    marked.update(between)
+    for x, y in marked:
+        terrain[y][x] = SHALLOWS
+
+    # Then make every landmass reachable: while land isn't all connected
+    # (through land and shallows), give the smallest group the shortest
+    # sea path to other walkable land.
+    walkable = lambda c, r: 0 <= r < rows and 0 <= c < cols and terrain[r][c] != SEA
+    while True:
+        group = {}
+        sizes = []
+        for r in range(rows):
+            for c in range(cols):
+                if walkable(c, r) and (c, r) not in group:
+                    label = len(sizes)
+                    group[(c, r)] = label
+                    stack, size = [(c, r)], 0
+                    while stack:
+                        cell = stack.pop()
+                        size += 1
+                        for nb in neighbours(*cell):
+                            if walkable(*nb) and nb not in group:
+                                group[nb] = label
+                                stack.append(nb)
+                    sizes.append(size)
+        if len(sizes) <= 1:
+            break
+        # The smallest group reaches out to the nearest other walkable hex.
+        g = min(range(len(sizes)), key=lambda i: sizes[i])
+        frontier = [cell for cell, label in group.items() if label == g]
+        came = {cell: None for cell in frontier}
+        found = None
+        i = 0
+        while found is None and i < len(frontier):
+            cell = frontier[i]
+            i += 1
+            for nb in neighbours(*cell):
+                c, r = nb
+                if not (0 <= r < rows and 0 <= c < cols) or nb in came:
+                    continue
+                came[nb] = cell
+                if walkable(c, r):
+                    found = nb
+                    break
+                frontier.append(nb)
+        if found is None:
+            break
+        cell = came[found]
+        while came[cell] is not None:
+            terrain[cell[1]][cell[0]] = SHALLOWS
+            marked.add(cell)
+            cell = came[cell]
+    return len(marked)
 
 
 def download(url, path):
@@ -316,6 +454,8 @@ def main():
             owners.append(tag or "---")
         grid.append(owners)
         terrain.append(terrains)
+    shallows = mark_shallows(grid, terrain)
+    print(f"{shallows} shallows hexes", file=sys.stderr)
 
     with open(out_path, "w", encoding="utf-8") as out:
         out.write("# Generated by tools/gen_map.py. Sources:\n")

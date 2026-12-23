@@ -31,7 +31,7 @@ const CAPTURE_SHARE: f32 = 0.5;
 /// Multiplier on damage dealt to defenders in this terrain.
 fn terrain_defense(terrain: Terrain) -> f32 {
     match terrain {
-        Terrain::Sea | Terrain::Plains | Terrain::Desert => 1.0,
+        Terrain::Sea | Terrain::Shallows | Terrain::Plains | Terrain::Desert => 1.0,
         Terrain::Forest => 0.8,
         Terrain::Hills => 0.75,
         Terrain::Marsh => 0.7,
@@ -45,6 +45,7 @@ fn terrain_defense(terrain: Terrain) -> f32 {
 pub fn move_hours(terrain: Terrain) -> Option<u32> {
     match terrain {
         Terrain::Sea => None,
+        Terrain::Shallows => Some(48),
         Terrain::Plains => Some(24),
         Terrain::Desert | Terrain::Urban => Some(30),
         Terrain::Forest | Terrain::Hills => Some(36),
@@ -973,9 +974,11 @@ pub fn find_path(
 ) -> Option<Vec<HexCoord>> {
     let passable = |c: HexCoord| {
         map.get(c).is_some_and(|p| {
-            let allowed = p
-                .owner
-                .is_some_and(|o| o == owner || diplomacy.at_war(owner, o));
+            // Own land, enemy land, or ownerless shallows.
+            let allowed = match p.owner {
+                Some(o) => o == owner || diplomacy.at_war(owner, o),
+                None => p.terrain == Terrain::Shallows,
+            };
             allowed && move_hours(p.terrain).is_some()
         })
     };
@@ -1065,6 +1068,20 @@ ppp~p
         .unwrap();
         assert!(!path.contains(&HexCoord::new(1, 1)), "{path:?}");
         assert_eq!(path.last(), Some(&HexCoord::new(2, 1)));
+    }
+
+    #[test]
+    fn shallows_can_be_crossed() {
+        let text = "size 4 1\ncountry AAA 1 1 1 A\ngrid\nAAA --- --- AAA\nterrain\nps~p\n";
+        let map = Map::parse(text).unwrap();
+        let a = map.owner_at(HexCoord::new(0, 0)).unwrap();
+        let none = Diplomacy::default();
+        assert!(find_path(&map, &none, a, HexCoord::new(0, 0), HexCoord::new(3, 0)).is_none());
+
+        let text = "size 4 1\ncountry AAA 1 1 1 A\ngrid\nAAA --- --- AAA\nterrain\npssp\n";
+        let map = Map::parse(text).unwrap();
+        let path = find_path(&map, &none, a, HexCoord::new(0, 0), HexCoord::new(3, 0)).unwrap();
+        assert_eq!(path.len(), 3);
     }
 
     #[test]

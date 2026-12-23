@@ -319,7 +319,12 @@ fn draw_province_panel(ui: &mut Ui, map: &Map, p: &map::Province) {
             draw_text(&c.name, x + 34.0, y + 52.0, 18.0, LIGHTGRAY);
         }
         None => {
-            draw_text("Open sea", x + 10.0, y + 52.0, 18.0, LIGHTGRAY);
+            let note = if p.terrain == map::Terrain::Shallows {
+                "No owner, divisions can cross"
+            } else {
+                "Open sea"
+            };
+            draw_text(note, x + 10.0, y + 52.0, 18.0, LIGHTGRAY);
         }
     }
 }
