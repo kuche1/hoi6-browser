@@ -1,5 +1,5 @@
 // Usage: node tools/browser-test/steps.mjs URL OUT_DIR 'JSON steps'
-// Steps: ["click",x,y] ["rclick",x,y] ["shift-click",x,y] ["shift-rclick",x,y] ["drag",x1,y1,x2,y2] ["key",code] ["wheel",x,y,n] ["wait",ms] ["shot",name]
+// Steps: ["click",x,y] ["rclick",x,y] ["shift-click",x,y] ["shift-rclick",x,y] ["drag",x1,y1,x2,y2] ["mdown",x,y] ["mmove",x,y] ["mup"] ["key",code] ["wheel",x,y,n] ["wait",ms] ["shot",name]
 import puppeteer from "puppeteer-core";
 const [url, out, stepsJson] = process.argv.slice(2);
 const browser = await puppeteer.launch({ executablePath: "/usr/bin/brave-browser", headless: true,
@@ -22,6 +22,9 @@ for (const [op, ...a] of JSON.parse(stepsJson)) {
   else if (op === "shift-rclick") { await page.keyboard.down("ShiftLeft"); await click(a[0], a[1], "right"); await page.keyboard.up("ShiftLeft"); }
   else if (op === "shift-click") { await page.keyboard.down("ShiftLeft"); await click(a[0], a[1]); await page.keyboard.up("ShiftLeft"); }
   else if (op === "drag") { await page.mouse.move(a[0], a[1]); await wait(80); await page.mouse.down(); await wait(80); await page.mouse.move(a[2], a[3], { steps: 8 }); await wait(80); await page.mouse.up(); await wait(80); }
+  else if (op === "mdown") { await page.mouse.move(a[0], a[1]); await wait(80); await page.mouse.down(); await wait(80); }
+  else if (op === "mmove") { await page.mouse.move(a[0], a[1], { steps: 8 }); await wait(80); }
+  else if (op === "mup") { await page.mouse.up(); await wait(80); }
   else if (op === "key") { await page.keyboard.press(a[0]); await wait(100); }
   else if (op === "wheel") { await page.mouse.move(a[0], a[1]); for (let i = 0; i < a[2]; i++) { await page.mouse.wheel({ deltaY: -100 }); await wait(50); } }
   else if (op === "wait") await wait(a[0]);

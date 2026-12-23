@@ -5,7 +5,7 @@
 - [x] Terrain for the real-world maps.
 - [ ] Microstates (Luxembourg, Andorra, Monaco, ...) are smaller than a hex and currently missing.
 - [ ] Feedback when a move order is impossible (e.g. a flash or a message).
-- [ ] Box selection of divisions (left drag).
+- [x] Box selection of divisions (left drag).
 - [ ] AI: other countries don't move, attack or declare war yet.
 - [ ] Peace deals; occupied provinces currently just change owner.
 - [x] Reinforcement: lost strength never comes back.

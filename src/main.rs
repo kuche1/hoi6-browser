@@ -63,6 +63,8 @@ async fn main() {
     // Where the right button went down, to tell a click (move order)
     // from a drag (pan).
     let mut right_press: Option<Vec2> = None;
+    // Where the left button went down on the map, for box selection.
+    let mut left_press: Option<Vec2> = None;
 
     loop {
         ui.begin_frame();
@@ -76,6 +78,7 @@ async fn main() {
         .filter(|c| map.get(*c).is_some() && !ui.mouse_over());
 
         if is_mouse_button_pressed(MouseButton::Left) && !ui.mouse_over() {
+            left_press = Some(mouse);
             selected = hovered;
             match &mut phase {
                 Phase::ChooseCountry { candidate } => {
@@ -87,6 +90,35 @@ async fn main() {
                 }
             }
         }
+        // Dragging with the left button selects every division of yours
+        // inside the box (shift adds to the selection).
+        let drag_box = left_press
+            .filter(|p| p.distance(mouse) >= DRAG_THRESHOLD)
+            .map(|p| {
+                Rect::new(
+                    p.x.min(mouse.x),
+                    p.y.min(mouse.y),
+                    (p.x - mouse.x).abs(),
+                    (p.y - mouse.y).abs(),
+                )
+            });
+        if is_mouse_button_released(MouseButton::Left) {
+            left_press = None;
+            if let (Some(rect), Phase::Playing { player }) = (drag_box, &phase) {
+                let inside: Vec<DivisionId> = units
+                    .iter()
+                    .filter(|d| {
+                        d.owner == *player
+                            && rect.contains(camera.world_to_screen(d.pos.to_world(HEX_SIZE)))
+                    })
+                    .map(|d| d.id)
+                    .collect();
+                selection.click_province(&inside, shift_down());
+                // A box picks divisions, not the province it started on.
+                selected = None;
+            }
+        }
+
         // S keeps the top (larger) half of the selection, D the rest.
         if is_key_pressed(KeyCode::S) {
             selection.halve(true);
@@ -117,7 +149,9 @@ async fn main() {
             right_press = Some(mouse);
         }
         if is_mouse_button_released(MouseButton::Right) {
-            let was_click = right_press.take().is_some_and(|p| p.distance(mouse) < 6.0);
+            let was_click = right_press
+                .take()
+                .is_some_and(|p| p.distance(mouse) < DRAG_THRESHOLD);
             if let Some(target) = hovered.filter(|_| was_click) {
                 // Shift adds a waypoint after the current route.
                 let append = shift_down();
@@ -179,6 +213,10 @@ async fn main() {
             Phase::ChooseCountry { .. } => None,
         };
         units.draw(&map, &diplomacy, &camera, selection.selected(), player);
+        if let Some(r) = drag_box.filter(|_| player.is_some()) {
+            draw_rectangle(r.x, r.y, r.w, r.h, Color::new(1.0, 1.0, 0.3, 0.12));
+            draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.5, YELLOW);
+        }
         draw_info(&mut ui, &map, &diplomacy, &phase, selected);
         if let Phase::Playing { player } = phase {
             if let Some(id) = draw_selection_panel(&mut ui, &map, &diplomacy, &units, &selection) {
@@ -291,6 +329,10 @@ fn draw_front_line(map: &Map, diplomacy: &Diplomacy, camera: &Camera, player: Co
         draw_line(a.x, a.y, b.x, b.y, thickness, red);
     }
 }
+
+/// How far (px) the mouse must move with a button down to count as a
+/// drag rather than a click.
+const DRAG_THRESHOLD: f32 = 6.0;
 
 fn shift_down() -> bool {
     is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift)
