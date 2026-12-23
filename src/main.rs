@@ -21,8 +21,21 @@ use selection::Selection;
 use ui::Ui;
 use units::{DivisionId, Front, Units};
 
-const EUROPE_MODERN: &str = include_str!("../assets/europe_modern.map");
-const START_DATE: Date = Date::new(2026, 1, 1);
+/// A playable map: shown on the map selection screen.
+struct Scenario {
+    name: &'static str,
+    description: &'static str,
+    data: &'static str,
+    start: Date,
+}
+
+/// Every map to choose from. Add new ones here.
+const SCENARIOS: [Scenario; 1] = [Scenario {
+    name: "Europe 2026",
+    description: "Modern borders",
+    data: include_str!("../assets/europe_modern.map"),
+    start: Date::new(2026, 1, 1),
+}];
 
 fn window_conf() -> Conf {
     Conf {
@@ -47,13 +60,14 @@ enum Phase {
 
 #[macroquad::main(window_conf)]
 async fn main() {
-    let mut map = Map::parse(EUROPE_MODERN).expect("bundled map is valid");
-    let mut camera = Camera::fit(map.world_size());
     ui::preload_font();
     let mut ui = Ui::default();
+    let scenario = choose_scenario(&mut ui).await;
+    let mut map = Map::parse(scenario.data).expect("bundled map is valid");
+    let mut camera = Camera::fit(map.world_size());
     let mut selected: Option<HexCoord> = None;
     let mut mode = MapMode::Political;
-    let mut clock = Clock::new(START_DATE);
+    let mut clock = Clock::new(scenario.start);
     let mut phase = Phase::ChooseCountry { candidate: None };
     let mut units = Units::spawn_initial(&map);
     let mut production = Production::new(&map);
@@ -533,6 +547,41 @@ fn draw_country_panel(
 }
 
 /// Bottom panel for picking a country. Returns the country once confirmed.
+/// The map selection screen, shown before anything else. Runs its own
+/// frames until the player picks a map.
+async fn choose_scenario(ui: &mut Ui) -> &'static Scenario {
+    const W: f32 = 460.0;
+    const ROW_H: f32 = 64.0;
+    loop {
+        ui.begin_frame();
+        clear_background(Color::from_rgba(20, 30, 45, 255));
+        let h = 70.0 + SCENARIOS.len() as f32 * (ROW_H + 10.0) + 10.0;
+        let x = (screen_width() - W) / 2.0;
+        let y = (screen_height() - h) / 2.0;
+        ui.panel(Rect::new(x, y, W, h));
+        draw_text("Choose a map", x + 20.0, y + 44.0, 30.0, YELLOW);
+        let mut chosen = None;
+        for (i, s) in SCENARIOS.iter().enumerate() {
+            let row = Rect::new(
+                x + 20.0,
+                y + 70.0 + i as f32 * (ROW_H + 10.0),
+                W - 40.0,
+                ROW_H,
+            );
+            if ui.button(row, "") {
+                chosen = Some(s);
+            }
+            draw_text(s.name, row.x + 16.0, row.y + 28.0, 24.0, WHITE);
+            let detail = format!("{}  -  starts {}", s.description, s.start.day_month_year());
+            draw_text(&detail, row.x + 16.0, row.y + 50.0, 18.0, LIGHTGRAY);
+        }
+        if let Some(s) = chosen {
+            return s;
+        }
+        next_frame().await;
+    }
+}
+
 fn draw_country_picker(ui: &mut Ui, map: &Map, candidate: Option<CountryId>) -> Option<CountryId> {
     const W: f32 = 460.0;
     const H: f32 = 130.0;

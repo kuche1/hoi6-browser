@@ -1,7 +1,7 @@
 # TODO
 
 - [ ] Add a 1936 Europe map (historical borders, like HOI4).
-- [ ] Map selection: let the player pick which map to play (modern / 1936).
+- [x] Map selection: let the player pick which map to play (modern / 1936). Add the 1936 map to `SCENARIOS` in main.rs.
 - [x] Terrain for the real-world maps.
 - [ ] Microstates (Luxembourg, Andorra, Monaco, ...) are smaller than a hex and currently missing.
 - [ ] Feedback when a move order is impossible (e.g. a flash or a message).

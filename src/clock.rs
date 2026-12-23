@@ -79,6 +79,18 @@ impl Date {
     }
 }
 
+impl Date {
+    /// The date without the hour, e.g. "1 January 2026".
+    pub fn day_month_year(&self) -> String {
+        format!(
+            "{} {} {}",
+            self.day,
+            MONTH_NAMES[usize::from(self.month - 1)],
+            self.year
+        )
+    }
+}
+
 impl fmt::Display for Date {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -212,6 +224,11 @@ mod tests {
             c.faster();
         }
         assert_eq!(got, [6.0, 3.0, 1.5, 0.75, 0.25]);
+    }
+
+    #[test]
+    fn formats_day_month_year() {
+        assert_eq!(Date::new(1936, 1, 1).day_month_year(), "1 January 1936");
     }
 
     #[test]
