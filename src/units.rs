@@ -653,8 +653,20 @@ impl Units {
             let Some(&next) = d.path.first() else {
                 continue;
             };
-            let (from, to) = (to_screen(d.pos), to_screen(next));
-            let start = from + counter_exit(to - from, w, h);
+            let (from, mut to) = (to_screen(d.pos), to_screen(next));
+            let mut start = from + counter_exit(to - from, w, h);
+            // Two provinces attacking or moving into each other: shift
+            // both arrows sideways (each to its own right) so they sit
+            // side by side instead of on top of each other.
+            let opposed = self
+                .divisions
+                .iter()
+                .any(|e| e.pos == next && e.path.first() == Some(&d.pos));
+            if opposed {
+                let shift = (to - from).normalize_or_zero().perp() * -(h * 0.3).clamp(3.0, 7.0);
+                start += shift;
+                to += shift;
+            }
             let defenders: Vec<f32> = self
                 .enemies_in(&occ, diplomacy, d.owner, next)
                 .map(|i| self.divisions[i].org)
