@@ -350,16 +350,24 @@ fn draw_production(
     let amber = Color::new(0.95, 0.7, 0.2, 1.0);
     draw_rectangle(bar.x, bar.y, bar.w * fraction, bar.h, amber);
 
+    // With every division at full strength, the reinforce share isn't
+    // needed and goes to training too; say so instead of the slider split.
     let share = production.reinforce_share(player);
-    let reinforce = format!("Reinforce {:.0}%", share * 100.0);
-    let train = format!("Train {:.0}%", (1.0 - share) * 100.0);
-    draw_text(
-        &reinforce,
-        x + 10.0,
-        y + 80.0,
-        18.0,
-        Color::new(0.3, 0.85, 0.3, 1.0),
-    );
+    let all_full = !units.has_damaged(player);
+    let (reinforce, reinforce_color, train) = if all_full {
+        (
+            format!("Reinforce {:.0}% (not needed)", share * 100.0),
+            GRAY,
+            "Train 100%".to_owned(),
+        )
+    } else {
+        (
+            format!("Reinforce {:.0}%", share * 100.0),
+            Color::new(0.3, 0.85, 0.3, 1.0),
+            format!("Train {:.0}%", (1.0 - share) * 100.0),
+        )
+    };
+    draw_text(&reinforce, x + 10.0, y + 80.0, 18.0, reinforce_color);
     let dims = measure_text(&train, None, 18, 1.0);
     draw_text(&train, x + W - 10.0 - dims.width, y + 80.0, 18.0, amber);
     let new_share = ui.slider(
