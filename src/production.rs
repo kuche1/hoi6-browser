@@ -200,6 +200,7 @@ fn deploy_site(map: &Map, capital: Option<HexCoord>, country: CountryId) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::units::Front;
 
     /// AAA: one city and three plains; BBB: one plains.
     const TEST_MAP: &str = "size 5 1
@@ -245,7 +246,11 @@ puppp
         assert_eq!(spawned.len(), 1);
         assert_eq!(spawned[0].owner, a);
         assert_eq!(spawned[0].pos, HexCoord::new(1, 0));
-        assert!(spawned[0].on_front, "new divisions join the front");
+        assert_eq!(
+            spawned[0].front,
+            Front::Hold,
+            "new divisions join the front"
+        );
         p.tick(&map, &mut units);
         assert!(p.progress(a) > 0.0, "next division already started");
     }

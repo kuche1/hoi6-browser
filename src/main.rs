@@ -19,7 +19,7 @@ use map::{CountryId, HEX_SIZE, Map, MapMode};
 use production::Production;
 use selection::Selection;
 use ui::Ui;
-use units::{DivisionId, Units};
+use units::{DivisionId, Front, Units};
 
 const EUROPE_MODERN: &str = include_str!("../assets/europe_modern.map");
 const START_DATE: Date = Date::new(2026, 1, 1);
@@ -129,14 +129,20 @@ async fn main() {
         if is_key_pressed(KeyCode::H) {
             for &id in selection.selected() {
                 units.halt(id);
-                units.set_on_front(id, false);
+                units.set_front(id, Front::Off);
             }
         }
         // F hands the selected divisions to the front: they spread along
-        // the borders with enemies automatically (see `ai::run`).
+        // the borders with enemies automatically (see `ai::run`). G does
+        // the same, and they also attack.
         if is_key_pressed(KeyCode::F) {
             for &id in selection.selected() {
-                units.set_on_front(id, true);
+                units.set_front(id, Front::Hold);
+            }
+        }
+        if is_key_pressed(KeyCode::G) {
+            for &id in selection.selected() {
+                units.set_front(id, Front::Attack);
             }
         }
         if is_key_pressed(KeyCode::Escape) {
@@ -157,7 +163,7 @@ async fn main() {
                 let append = shift_down();
                 for &id in selection.selected() {
                     // A manual order takes the division off the front.
-                    units.set_on_front(id, false);
+                    units.set_front(id, Front::Off);
                     if append {
                         units.order_move_append(&map, &diplomacy, id, target);
                     } else {
@@ -349,7 +355,7 @@ fn draw_selection_panel(
 ) -> Option<DivisionId> {
     const MAX_ROWS: usize = 8;
     const ROW_H: f32 = 26.0;
-    const W: f32 = 440.0;
+    const W: f32 = 540.0;
     let listed: Vec<_> = selection
         .listed()
         .iter()
@@ -379,7 +385,9 @@ fn draw_selection_panel(
             "Retreating".to_owned()
         } else if units.is_attacking(diplomacy, d) {
             "Attacking".to_owned()
-        } else if d.on_front {
+        } else if d.front == Front::Attack {
+            "Offensive".to_owned()
+        } else if d.front == Front::Hold {
             "Front".to_owned()
         } else if d.path.is_empty() {
             "Holding".to_owned()
@@ -399,7 +407,7 @@ fn draw_selection_panel(
         draw_text(&more, 10.0, row_y + 14.0, 18.0, GRAY);
     }
     draw_text(
-        "R-click: move  Shift: add stop  H: halt  F: front  S/D: half",
+        "R-click: move  Shift: add stop  H: halt  F: front  G: attack  S/D: half",
         10.0,
         y + h - 10.0,
         16.0,

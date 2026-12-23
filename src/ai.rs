@@ -9,15 +9,15 @@
 //! 3. lets rested front divisions push into a neighbouring enemy province
 //!    that is empty, or attack one whose defenders are clearly weaker.
 //!
-//! For the player only steps 1 and 2 run, and only for divisions the
-//! player assigned to the front: they hold the line, never attack.
+//! For the player only divisions assigned to the front take part: those
+//! holding it get steps 1 and 2, those on an attacking front step 3 too.
 
 use std::collections::HashMap;
 
 use crate::diplomacy::Diplomacy;
 use crate::hex::HexCoord;
 use crate::map::{CountryId, Map};
-use crate::units::{DivisionId, MAX_ORG, Units};
+use crate::units::{DivisionId, Front, MAX_ORG, Units};
 
 /// How often the AI thinks, in game hours.
 pub const HOURS_BETWEEN_RUNS: u32 = 6;
@@ -91,7 +91,7 @@ fn run_country(
         .iter()
         .filter(|d| {
             d.owner == country
-                && (mode == Mode::Ai || d.on_front)
+                && (mode == Mode::Ai || d.front != Front::Off)
                 && !d.retreating
                 && !units.is_attacking(diplomacy, d)
                 && !d.path.last().is_some_and(|&dest| is_enemy(dest))
@@ -137,15 +137,13 @@ fn run_country(
         units.order_move(map, diplomacy, id, slot);
     }
 
-    if mode == Mode::PlayerFront {
-        return;
-    }
-
-    // 3. Rested divisions on the front push into enemy land.
+    // 3. Rested divisions on the front push into enemy land (for the
+    //    player only those on an attacking front).
     let on_front: Vec<(DivisionId, HexCoord, f32)> = units
         .iter()
         .filter(|d| {
             d.owner == country
+                && (mode == Mode::Ai || d.front == Front::Attack)
                 && d.path.is_empty()
                 && d.org >= ATTACK_MIN_ORG
                 && wanted.contains_key(&d.pos)
@@ -236,8 +234,8 @@ mod tests {
         let mut units = Units::default();
         let front = units.add(a, HexCoord::new(0, 0));
         let free = units.add(a, HexCoord::new(0, 0));
-        units.set_on_front(front, true);
-        units.set_on_front(free, false);
+        units.set_front(front, Front::Hold);
+        units.set_front(free, Front::Off);
         // An empty enemy province next door: AI divisions would take it,
         // player front divisions only man the border.
         run(&mut units, &map, &diplomacy, a);
@@ -246,9 +244,19 @@ mod tests {
 
         let mut units2 = Units::default();
         let on_border = units2.add(a, HexCoord::new(1, 0));
-        units2.set_on_front(on_border, true);
+        units2.set_front(on_border, Front::Hold);
         run(&mut units2, &map, &diplomacy, a);
         assert!(units2.get(on_border).unwrap().path.is_empty(), "no attack");
+    }
+
+    #[test]
+    fn player_attack_front_divisions_push() {
+        let (map, a, _, diplomacy) = setup();
+        let mut units = Units::default();
+        let id = units.add(a, HexCoord::new(1, 0));
+        units.set_front(id, Front::Attack);
+        run(&mut units, &map, &diplomacy, a);
+        assert_eq!(units.get(id).unwrap().path, vec![HexCoord::new(2, 0)]);
     }
 
     #[test]

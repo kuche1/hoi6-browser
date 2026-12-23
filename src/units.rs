@@ -63,6 +63,19 @@ impl DivisionId {
     }
 }
 
+/// What the player has handed a division over to (see `ai::run`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum Front {
+    /// Only the player's own orders.
+    #[default]
+    Off,
+    /// Spread along the borders with enemies and hold them.
+    Hold,
+    /// Like `Hold`, but rested divisions also attack weak or empty enemy
+    /// provinces next to them.
+    Attack,
+}
+
 #[derive(Debug, Clone)]
 pub struct Division {
     pub id: DivisionId,
@@ -79,9 +92,9 @@ pub struct Division {
     pub org: f32,
     /// Manpower and equipment, 0..=MAX_STRENGTH. At 0 the division is gone.
     pub strength: f32,
-    /// Assigned to the front by the player: placed along the borders with
-    /// enemies automatically (see `ai::run`).
-    pub on_front: bool,
+    /// Front assignment; every division starts holding the front, and
+    /// manual orders take it off.
+    pub front: Front,
     /// Broken and falling back to `path[0]` at normal speed. A retreating
     /// division can't be attacked and takes no orders; it is lost only if
     /// the enemy captures the province it falls back to first.
@@ -154,8 +167,7 @@ impl Units {
             progress: 0,
             org: MAX_ORG,
             strength: MAX_STRENGTH,
-            // Every division starts on the front; manual orders take it off.
-            on_front: true,
+            front: Front::Hold,
             retreating: false,
         });
         id
@@ -206,9 +218,9 @@ impl Units {
         true
     }
 
-    pub fn set_on_front(&mut self, id: DivisionId, on_front: bool) {
+    pub fn set_front(&mut self, id: DivisionId, front: Front) {
         if let Some(d) = self.divisions.iter_mut().find(|d| d.id == id) {
-            d.on_front = on_front;
+            d.front = front;
         }
     }
 
@@ -609,7 +621,7 @@ impl Units {
         struct Stack {
             count: usize,
             selected: bool,
-            on_front: bool,
+            front: Front,
             org: f32,
             strength: f32,
         }
@@ -618,7 +630,9 @@ impl Units {
             let stack = stacks.entry((d.pos, d.owner)).or_default();
             stack.count += 1;
             stack.selected |= selected.contains(&d.id);
-            stack.on_front |= d.on_front && Some(d.owner) == player;
+            if Some(d.owner) == player {
+                stack.front = stack.front.max(d.front);
+            }
             stack.org += d.org;
             stack.strength += d.strength;
         }
@@ -633,11 +647,16 @@ impl Units {
             }
             let color = map.country(owner).color;
             draw_counter(c, w, h, color, stack.count, stack.selected);
-            if stack.on_front {
-                // Red corner: assigned to the front.
+            // Corner mark: red holds the front, orange attacks.
+            let mark = match stack.front {
+                Front::Off => None,
+                Front::Hold => Some(FRONT_COLOR),
+                Front::Attack => Some(OFFENSIVE_COLOR),
+            };
+            if let Some(mark) = mark {
                 let (x, y) = (c.x + w / 2.0, c.y - h / 2.0);
                 let s = h * 0.6;
-                draw_triangle(vec2(x, y), vec2(x - s, y), vec2(x, y + s), FRONT_COLOR);
+                draw_triangle(vec2(x, y), vec2(x - s, y), vec2(x, y + s), mark);
             }
             let n = stack.count as f32;
             let org = stack.org / n / MAX_ORG;
@@ -714,6 +733,7 @@ const PROGRESS_BACK: Color = Color::new(0.0, 0.0, 0.0, 0.7);
 const ATTACK_COLOR: Color = Color::new(1.0, 0.25, 0.2, 1.0);
 const RETREAT_COLOR: Color = WHITE;
 const FRONT_COLOR: Color = Color::new(0.9, 0.1, 0.1, 1.0);
+const OFFENSIVE_COLOR: Color = Color::new(1.0, 0.6, 0.1, 1.0);
 const ORG_COLOR: Color = Color::new(0.3, 0.85, 0.3, 1.0);
 const STRENGTH_COLOR: Color = Color::new(0.95, 0.7, 0.2, 1.0);
 
