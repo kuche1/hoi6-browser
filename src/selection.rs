@@ -63,16 +63,16 @@ impl Selection {
         }
     }
 
-    /// Splits the selection in two and keeps one part: the first half
-    /// (`first`, at least one division) or the rest. The two choices are
-    /// complements, so together they cover the whole selection. Dropped
-    /// divisions stay listed, so they can be picked again.
-    pub fn halve(&mut self, first: bool) {
+    /// Splits the selection in two and keeps one part: the top part
+    /// (`top`, the larger one when the count is odd) or the bottom part.
+    /// The two choices are complements, so together they cover the whole
+    /// selection. Dropped divisions stay listed, so they can be picked again.
+    pub fn halve(&mut self, top: bool) {
         if self.selected.len() < 2 {
             return;
         }
-        let split = self.selected.len() / 2;
-        if first {
+        let split = self.selected.len().div_ceil(2);
+        if top {
             self.selected.truncate(split);
         } else {
             self.selected.drain(..split);
@@ -118,13 +118,15 @@ mod tests {
     }
 
     #[test]
-    fn halving_keeps_first_half() {
+    fn halving_keeps_top_half() {
         let d = ids(5);
         let mut s = Selection::default();
         s.click_province(&d, false);
         s.halve(true);
-        assert_eq!(s.selected(), &d[..2]);
+        assert_eq!(s.selected(), &d[..3]);
         assert_eq!(s.listed(), &d[..]);
+        s.halve(true);
+        assert_eq!(s.selected(), &d[..2]);
         s.halve(true);
         assert_eq!(s.selected(), &d[..1]);
         s.halve(true);
@@ -140,8 +142,8 @@ mod tests {
         second.click_province(&d, false);
         first.halve(true);
         second.halve(false);
-        assert_eq!(first.selected(), &d[..2]);
-        assert_eq!(second.selected(), &d[2..]);
+        assert_eq!(first.selected(), &d[..3]);
+        assert_eq!(second.selected(), &d[3..]);
 
         let mut one = Selection::default();
         one.click_province(&d[..1], false);

@@ -87,11 +87,11 @@ async fn main() {
                 }
             }
         }
-        // D keeps the first half of the selection, S the other half.
-        if is_key_pressed(KeyCode::D) {
+        // S keeps the top (larger) half of the selection, D the rest.
+        if is_key_pressed(KeyCode::S) {
             selection.halve(true);
         }
-        if is_key_pressed(KeyCode::S) {
+        if is_key_pressed(KeyCode::D) {
             selection.halve(false);
         }
         if is_key_pressed(KeyCode::H) {
