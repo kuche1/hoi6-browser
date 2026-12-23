@@ -356,7 +356,7 @@ fn draw_production(
     let all_full = !units.has_damaged(player);
     let (reinforce, reinforce_color, train) = if all_full {
         (
-            format!("Reinforce {:.0}% (not needed)", share * 100.0),
+            format!("Reinforce {:.0}% (fully mustered)", share * 100.0),
             GRAY,
             "Train 100%".to_owned(),
         )
