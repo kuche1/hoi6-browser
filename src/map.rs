@@ -89,8 +89,15 @@ pub enum MapMode {
 }
 
 /// Index into [`Map::countries`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CountryId(u16);
+
+#[cfg(test)]
+impl CountryId {
+    pub fn from_raw(n: u16) -> Self {
+        Self(n)
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Country {
@@ -257,6 +264,20 @@ impl Map {
     /// The country owning the province at `coord`, if any.
     pub fn owner_at(&self, coord: HexCoord) -> Option<CountryId> {
         self.get(coord).and_then(|p| p.owner)
+    }
+
+    /// Hands a land province to a new owner (e.g. when it is occupied).
+    pub fn set_owner(&mut self, coord: HexCoord, owner: CountryId) {
+        let in_bounds =
+            (0..self.width).contains(&coord.col) && (0..self.height).contains(&coord.row);
+        if !in_bounds {
+            return;
+        }
+        let p = &mut self.provinces[(coord.row * self.width + coord.col) as usize];
+        if p.owner.is_some() && p.owner != Some(owner) {
+            p.owner = Some(owner);
+            self.borders = self.compute_borders();
+        }
     }
 
     /// Number of provinces `id` owns.

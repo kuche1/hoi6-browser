@@ -6,12 +6,36 @@ use std::collections::{BinaryHeap, HashMap};
 use macroquad::prelude::*;
 
 use crate::camera::Camera;
+use crate::diplomacy::Diplomacy;
 use crate::hex::HexCoord;
 use crate::map::{CountryId, HEX_SIZE, Map, Terrain};
 
 /// Provinces per starting division, and the limits on how many a country gets.
 const PROVINCES_PER_DIVISION: usize = 12;
 const MAX_START_DIVISIONS: usize = 24;
+
+pub const MAX_ORG: f32 = 60.0;
+pub const MAX_STRENGTH: f32 = 100.0;
+/// Organization damage per hour a full-strength division deals when
+/// attacking, and when defending.
+const ATTACK: f32 = 4.0;
+const DEFENSE: f32 = 3.0;
+/// Strength lost per point of organization damage taken.
+const STRENGTH_LOSS: f32 = 0.25;
+/// Organization recovered per hour out of combat.
+const ORG_REGEN: f32 = 0.5;
+
+/// Multiplier on damage dealt to defenders in this terrain.
+fn terrain_defense(terrain: Terrain) -> f32 {
+    match terrain {
+        Terrain::Sea | Terrain::Plains | Terrain::Desert => 1.0,
+        Terrain::Forest => 0.8,
+        Terrain::Hills => 0.75,
+        Terrain::Marsh => 0.7,
+        Terrain::Urban => 0.6,
+        Terrain::Mountains => 0.5,
+    }
+}
 
 /// Hours it takes a division to enter a province of this terrain;
 /// `None` means it can't go there.
@@ -47,9 +71,19 @@ pub struct Division {
     pub path: Vec<HexCoord>,
     /// Hours spent so far moving toward `path[0]`.
     progress: u32,
+    /// Fighting spirit, 0..=MAX_ORG. A division at 0 can't attack and
+    /// retreats when attacked.
+    pub org: f32,
+    /// Manpower and equipment, 0..=MAX_STRENGTH. At 0 the division is gone.
+    pub strength: f32,
 }
 
 impl Division {
+    fn take_damage(&mut self, org_damage: f32) {
+        self.org = (self.org - org_damage).max(0.0);
+        self.strength = (self.strength - org_damage * STRENGTH_LOSS).max(0.0);
+    }
+
     pub fn name(&self) -> String {
         format!("{} Division", ordinal(self.number))
     }
@@ -104,6 +138,8 @@ impl Units {
             pos,
             path: Vec::new(),
             progress: 0,
+            org: MAX_ORG,
+            strength: MAX_STRENGTH,
         });
         id
     }
@@ -123,11 +159,17 @@ impl Units {
 
     /// Orders a division to walk to `target`. Returns false if there is no
     /// path; the division then keeps its current orders.
-    pub fn order_move(&mut self, map: &Map, id: DivisionId, target: HexCoord) -> bool {
+    pub fn order_move(
+        &mut self,
+        map: &Map,
+        diplomacy: &Diplomacy,
+        id: DivisionId,
+        target: HexCoord,
+    ) -> bool {
         let Some(d) = self.divisions.iter_mut().find(|d| d.id == id) else {
             return false;
         };
-        let Some(path) = find_path(map, d.owner, d.pos, target) else {
+        let Some(path) = find_path(map, diplomacy, d.owner, d.pos, target) else {
             return false;
         };
         // Keep progress if the first step is unchanged, so re-ordering a
@@ -139,9 +181,88 @@ impl Units {
         true
     }
 
-    /// Advances all movement by one hour.
-    pub fn tick(&mut self, map: &Map) {
-        for d in &mut self.divisions {
+    /// Whether a division of a country at war with `country` is in `coord`.
+    fn enemy_at(&self, diplomacy: &Diplomacy, country: CountryId, coord: HexCoord) -> bool {
+        self.divisions
+            .iter()
+            .any(|d| d.pos == coord && diplomacy.at_war(country, d.owner))
+    }
+
+    /// Whether division `d` is attacking: its next step holds enemies.
+    pub fn is_attacking(&self, diplomacy: &Diplomacy, d: &Division) -> bool {
+        d.path
+            .first()
+            .is_some_and(|&next| self.enemy_at(diplomacy, d.owner, next))
+    }
+
+    /// Advances the war by one hour: battles, retreats, movement,
+    /// occupation and recovery.
+    pub fn tick(&mut self, map: &mut Map, diplomacy: &Diplomacy) {
+        let n = self.divisions.len();
+        let mut in_combat = vec![false; n];
+
+        // Battles: one per province that someone is attacking into.
+        let mut battles: HashMap<HexCoord, Vec<usize>> = HashMap::new();
+        for (i, d) in self.divisions.iter().enumerate() {
+            if d.org > 0.0 && self.is_attacking(diplomacy, d) {
+                battles.entry(d.path[0]).or_default().push(i);
+            }
+        }
+        for (&target, attackers) in &battles {
+            let side = self.divisions[attackers[0]].owner;
+            let defenders: Vec<usize> = (0..n)
+                .filter(|&i| {
+                    let d = &self.divisions[i];
+                    d.pos == target && diplomacy.at_war(side, d.owner)
+                })
+                .collect();
+            let power = |idx: &[usize], per: f32| -> f32 {
+                idx.iter()
+                    .map(|&i| per * self.divisions[i].strength / MAX_STRENGTH)
+                    .sum()
+            };
+            let terrain = map.get(target).map_or(Terrain::Plains, |p| p.terrain);
+            let to_defenders = power(attackers, ATTACK) * terrain_defense(terrain);
+            let to_attackers = power(&defenders, DEFENSE);
+            for &i in &defenders {
+                self.divisions[i].take_damage(to_defenders / defenders.len() as f32);
+                in_combat[i] = true;
+            }
+            for &i in attackers {
+                self.divisions[i].take_damage(to_attackers / attackers.len() as f32);
+                in_combat[i] = true;
+            }
+        }
+
+        // Broken attackers give up the attack; broken defenders retreat.
+        for i in 0..n {
+            if !in_combat[i] || self.divisions[i].org > 0.0 {
+                continue;
+            }
+            if self.is_attacking(diplomacy, &self.divisions[i]) {
+                let d = &mut self.divisions[i];
+                d.path.clear();
+                d.progress = 0;
+            } else {
+                match self.retreat_target(map, diplomacy, i) {
+                    Some(to) => {
+                        let d = &mut self.divisions[i];
+                        d.pos = to;
+                        d.path.clear();
+                        d.progress = 0;
+                    }
+                    // Nowhere to go: the division is destroyed.
+                    None => self.divisions[i].strength = 0.0,
+                }
+            }
+        }
+
+        // Movement for everyone not fighting.
+        for i in 0..n {
+            if in_combat[i] || self.is_attacking(diplomacy, &self.divisions[i]) {
+                continue;
+            }
+            let d = &mut self.divisions[i];
             let Some(&next) = d.path.first() else {
                 continue;
             };
@@ -150,11 +271,45 @@ impl Units {
                 d.pos = next;
                 d.path.remove(0);
                 d.progress = 0;
+                // Walking into enemy land occupies it.
+                if let Some(owner) = map.owner_at(next) {
+                    if diplomacy.at_war(d.owner, owner) {
+                        map.set_owner(next, d.owner);
+                    }
+                }
             }
         }
+
+        for (d, fought) in self.divisions.iter_mut().zip(&in_combat) {
+            if !fought {
+                d.org = (d.org + ORG_REGEN).min(MAX_ORG);
+            }
+        }
+        self.divisions.retain(|d| d.strength > 0.0);
     }
 
-    pub fn draw(&self, map: &Map, camera: &Camera, selected: &[DivisionId]) {
+    /// Where division `i` can fall back to: a neighbouring province of its
+    /// own country with no enemies in it, as far from the attack as possible.
+    fn retreat_target(&self, map: &Map, diplomacy: &Diplomacy, i: usize) -> Option<HexCoord> {
+        let d = &self.divisions[i];
+        let attackers: Vec<HexCoord> = self
+            .divisions
+            .iter()
+            .filter(|a| a.path.first() == Some(&d.pos) && diplomacy.at_war(a.owner, d.owner))
+            .map(|a| a.pos)
+            .collect();
+        d.pos
+            .neighbors()
+            .into_iter()
+            .filter(|&c| {
+                map.get(c)
+                    .is_some_and(|p| p.owner == Some(d.owner) && move_hours(p.terrain).is_some())
+                    && !self.enemy_at(diplomacy, d.owner, c)
+            })
+            .max_by_key(|&c| attackers.iter().map(|&a| a.distance(c)).sum::<i32>())
+    }
+
+    pub fn draw(&self, map: &Map, diplomacy: &Diplomacy, camera: &Camera, selected: &[DivisionId]) {
         let to_screen = |c: HexCoord| camera.world_to_screen(c.to_world(HEX_SIZE));
 
         // Remaining paths of selected divisions, beyond their current step.
@@ -174,12 +329,14 @@ impl Units {
         struct Stack {
             count: usize,
             selected: bool,
+            org: f32,
         }
         let mut stacks: HashMap<(HexCoord, CountryId), Stack> = HashMap::new();
         for d in &self.divisions {
             let stack = stacks.entry((d.pos, d.owner)).or_default();
             stack.count += 1;
             stack.selected |= selected.contains(&d.id);
+            stack.org += d.org;
         }
 
         let w = (HEX_SIZE * camera.zoom * 1.3).clamp(26.0, 48.0);
@@ -192,16 +349,30 @@ impl Units {
             }
             let color = map.country(owner).color;
             draw_counter(c, w, h, color, stack.count, stack.selected);
+            draw_org_bar(c, w, h, stack.org / stack.count as f32 / MAX_ORG);
         }
 
         // Every moving division: an arrow from its counter to the next
         // province that fills up as the division gets there. Drawn on top,
         // since counters cover most of the gap between neighbouring hexes.
         for d in &self.divisions {
-            if let (Some(&next), Some(fraction)) = (d.path.first(), d.step_fraction(map)) {
-                let (from, to) = (to_screen(d.pos), to_screen(next));
-                let start = from + counter_exit(to - from, w, h);
-                draw_progress_arrow(start, to, fraction);
+            let Some(&next) = d.path.first() else {
+                continue;
+            };
+            let (from, to) = (to_screen(d.pos), to_screen(next));
+            let start = from + counter_exit(to - from, w, h);
+            if self.is_attacking(diplomacy, d) {
+                // Fill shows how worn down the defenders are.
+                let defenders: Vec<f32> = self
+                    .divisions
+                    .iter()
+                    .filter(|e| e.pos == next && diplomacy.at_war(d.owner, e.owner))
+                    .map(|e| e.org)
+                    .collect();
+                let avg = defenders.iter().sum::<f32>() / defenders.len() as f32;
+                draw_arrow(start, to, 1.0 - avg / MAX_ORG, ATTACK_COLOR);
+            } else if let Some(fraction) = d.step_fraction(map) {
+                draw_arrow(start, to, fraction, PROGRESS_COLOR);
             }
         }
     }
@@ -210,19 +381,34 @@ impl Units {
 const PATH_COLOR: Color = Color::new(0.1, 0.9, 0.2, 0.9);
 const PROGRESS_COLOR: Color = Color::new(0.2, 1.0, 0.3, 1.0);
 const PROGRESS_BACK: Color = Color::new(0.0, 0.0, 0.0, 0.7);
+const ATTACK_COLOR: Color = Color::new(1.0, 0.25, 0.2, 1.0);
+const ORG_COLOR: Color = Color::new(0.3, 0.85, 0.3, 1.0);
 
-/// Arrow from `from` to `to`: a dark track with a bright fill covering
+/// Organization bar along the bottom edge of a counter.
+fn draw_org_bar(center: Vec2, w: f32, h: f32, fraction: f32) {
+    let (x, y) = (center.x - w / 2.0, center.y + h / 2.0 - 3.0);
+    draw_rectangle(x + 1.0, y, w - 2.0, 2.0, PROGRESS_BACK);
+    draw_rectangle(
+        x + 1.0,
+        y,
+        (w - 2.0) * fraction.clamp(0.0, 1.0),
+        2.0,
+        ORG_COLOR,
+    );
+}
+
+/// Arrow from `from` to `to`: a dark track with a `color` fill covering
 /// `fraction` of it, and an arrowhead at `to`.
-fn draw_progress_arrow(from: Vec2, to: Vec2, fraction: f32) {
+fn draw_arrow(from: Vec2, to: Vec2, fraction: f32, color: Color) {
     let dir = (to - from).normalize_or_zero();
     let side = dir.perp();
     let head = (from.distance(to) * 0.45).clamp(5.0, 10.0);
     let base = to - dir * head;
     let filled = from + (base - from) * fraction.min(1.0);
     draw_line(from.x, from.y, base.x, base.y, 7.0, PROGRESS_BACK);
-    draw_line(from.x, from.y, filled.x, filled.y, 4.0, PROGRESS_COLOR);
+    draw_line(from.x, from.y, filled.x, filled.y, 4.0, color);
     let head_color = if fraction >= 1.0 {
-        PROGRESS_COLOR
+        color
     } else {
         PROGRESS_BACK
     };
@@ -368,17 +554,22 @@ fn nearest_index(points: &[HexCoord], c: HexCoord) -> usize {
         .expect("points is not empty")
 }
 
-/// Cheapest path from `start` to `goal` (A*), excluding `start`. Divisions
-/// may only move through land owned by `owner` until there are wars.
+/// Cheapest path from `start` to `goal` (A*), excluding `start`, through
+/// land of `owner` or of countries it is at war with.
 pub fn find_path(
     map: &Map,
+    diplomacy: &Diplomacy,
     owner: CountryId,
     start: HexCoord,
     goal: HexCoord,
 ) -> Option<Vec<HexCoord>> {
     let passable = |c: HexCoord| {
-        map.get(c)
-            .is_some_and(|p| p.owner == Some(owner) && move_hours(p.terrain).is_some())
+        map.get(c).is_some_and(|p| {
+            let allowed = p
+                .owner
+                .is_some_and(|o| o == owner || diplomacy.at_war(owner, o));
+            allowed && move_hours(p.terrain).is_some()
+        })
     };
     if !passable(goal) {
         return None;
@@ -456,7 +647,14 @@ ppp~p
     #[test]
     fn path_avoids_mountain() {
         let (map, a, _) = setup();
-        let path = find_path(&map, a, HexCoord::new(0, 1), HexCoord::new(2, 1)).unwrap();
+        let path = find_path(
+            &map,
+            &Diplomacy::default(),
+            a,
+            HexCoord::new(0, 1),
+            HexCoord::new(2, 1),
+        )
+        .unwrap();
         assert!(!path.contains(&HexCoord::new(1, 1)), "{path:?}");
         assert_eq!(path.last(), Some(&HexCoord::new(2, 1)));
     }
@@ -464,29 +662,128 @@ ppp~p
     #[test]
     fn no_path_over_sea_or_into_other_country() {
         let (map, a, _) = setup();
-        assert!(find_path(&map, a, HexCoord::new(0, 0), HexCoord::new(3, 0)).is_none());
-        assert!(find_path(&map, a, HexCoord::new(0, 0), HexCoord::new(4, 0)).is_none());
+        assert!(
+            find_path(
+                &map,
+                &Diplomacy::default(),
+                a,
+                HexCoord::new(0, 0),
+                HexCoord::new(3, 0)
+            )
+            .is_none()
+        );
+        assert!(
+            find_path(
+                &map,
+                &Diplomacy::default(),
+                a,
+                HexCoord::new(0, 0),
+                HexCoord::new(4, 0)
+            )
+            .is_none()
+        );
     }
 
     #[test]
     fn division_walks_its_path() {
-        let (map, a, _) = setup();
+        let (mut map, a, _) = setup();
         let mut units = Units::default();
         let id = units.add(a, HexCoord::new(0, 0));
-        assert!(units.order_move(&map, id, HexCoord::new(2, 0)));
+        assert!(units.order_move(&map, &Diplomacy::default(), id, HexCoord::new(2, 0)));
         assert_eq!(units.get(id).unwrap().hours_to_arrive(&map), 48);
         for _ in 0..47 {
-            units.tick(&map);
+            units.tick(&mut map, &Diplomacy::default());
         }
         let d = units.get(id).unwrap();
         assert_ne!(d.pos, HexCoord::new(2, 0));
         // 47 h in: first step (24 h) done, second step 23/24 of the way.
         assert!((d.step_fraction(&map).unwrap() - 23.0 / 24.0).abs() < 1e-6);
-        units.tick(&map);
+        units.tick(&mut map, &Diplomacy::default());
         let d = units.get(id).unwrap();
         assert_eq!(d.pos, HexCoord::new(2, 0));
         assert!(d.path.is_empty());
         assert_eq!(d.step_fraction(&map), None);
+    }
+
+    /// One row of land: AAA AAA BBB BBB, with terrain `terrain`.
+    fn front(terrain: &str, grid: &str) -> (Map, CountryId, CountryId, Diplomacy) {
+        let text = format!(
+            "size 4 1\ncountry AAA 1 1 1 A\ncountry BBB 2 2 2 B\ngrid\n{grid}\nterrain\n{terrain}\n"
+        );
+        let map = Map::parse(&text).unwrap();
+        let a = map.owner_at(HexCoord::new(0, 0)).unwrap();
+        let b = map.owner_at(HexCoord::new(2, 0)).unwrap();
+        let mut diplomacy = Diplomacy::default();
+        diplomacy.declare_war(a, b);
+        (map, a, b, diplomacy)
+    }
+
+    fn run(units: &mut Units, map: &mut Map, diplomacy: &Diplomacy, hours: u32) {
+        for _ in 0..hours {
+            units.tick(map, diplomacy);
+        }
+    }
+
+    #[test]
+    fn cannot_enter_enemy_land_without_war() {
+        let (map, a, _, _) = front("pppp", "AAA AAA BBB BBB");
+        let mut units = Units::default();
+        let id = units.add(a, HexCoord::new(1, 0));
+        assert!(!units.order_move(&map, &Diplomacy::default(), id, HexCoord::new(2, 0)));
+    }
+
+    #[test]
+    fn attacker_wins_on_plains_and_occupies() {
+        let (mut map, a, b, diplomacy) = front("pppp", "AAA AAA BBB BBB");
+        let mut units = Units::default();
+        let att = units.add(a, HexCoord::new(1, 0));
+        let def = units.add(b, HexCoord::new(2, 0));
+        assert!(units.order_move(&map, &diplomacy, att, HexCoord::new(2, 0)));
+
+        // About 4 org/h against 60 org (a bit less as the attacker loses
+        // strength): the defender breaks after 15-16 hours.
+        run(&mut units, &mut map, &diplomacy, 14);
+        assert_eq!(units.get(def).unwrap().pos, HexCoord::new(2, 0), "still holding");
+        run(&mut units, &mut map, &diplomacy, 3);
+        assert_eq!(
+            units.get(def).unwrap().pos,
+            HexCoord::new(3, 0),
+            "retreated"
+        );
+        assert!(units.get(att).unwrap().org < MAX_ORG);
+
+        // Then the attacker walks in (24 h on plains) and takes the province.
+        run(&mut units, &mut map, &diplomacy, 24);
+        assert_eq!(units.get(att).unwrap().pos, HexCoord::new(2, 0));
+        assert_eq!(map.owner_at(HexCoord::new(2, 0)), Some(a));
+    }
+
+    #[test]
+    fn encircled_defender_is_destroyed() {
+        let (mut map, a, b, diplomacy) = front("ppp~", "AAA AAA BBB ---");
+        let mut units = Units::default();
+        let att = units.add(a, HexCoord::new(1, 0));
+        let def = units.add(b, HexCoord::new(2, 0));
+        units.order_move(&map, &diplomacy, att, HexCoord::new(2, 0));
+        run(&mut units, &mut map, &diplomacy, 17);
+        assert!(units.get(def).is_none());
+    }
+
+    #[test]
+    fn mountains_hold_against_one_attacker() {
+        let (mut map, a, b, diplomacy) = front("ppmp", "AAA AAA BBB BBB");
+        let mut units = Units::default();
+        let att = units.add(a, HexCoord::new(1, 0));
+        let def = units.add(b, HexCoord::new(2, 0));
+        units.order_move(&map, &diplomacy, att, HexCoord::new(2, 0));
+        // Defender takes 2 org/h, attacker 3 org/h: the attack breaks
+        // after about 20 hours, the defender still has org to spare.
+        run(&mut units, &mut map, &diplomacy, 30);
+        let att = units.get(att).unwrap();
+        assert!(att.path.is_empty(), "attack called off");
+        assert_eq!(att.pos, HexCoord::new(1, 0));
+        assert_eq!(units.get(def).unwrap().pos, HexCoord::new(2, 0));
+        assert_eq!(map.owner_at(HexCoord::new(2, 0)), Some(b));
     }
 
     #[test]

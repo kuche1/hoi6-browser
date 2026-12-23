@@ -1,5 +1,6 @@
 mod camera;
 mod clock;
+mod diplomacy;
 mod hex;
 mod map;
 mod selection;
@@ -10,6 +11,7 @@ use macroquad::prelude::*;
 
 use camera::Camera;
 use clock::{Clock, Date};
+use diplomacy::Diplomacy;
 use hex::HexCoord;
 use map::{CountryId, HEX_SIZE, Map, MapMode};
 use selection::Selection;
@@ -42,7 +44,7 @@ enum Phase {
 
 #[macroquad::main(window_conf)]
 async fn main() {
-    let map = Map::parse(EUROPE_MODERN).expect("bundled map is valid");
+    let mut map = Map::parse(EUROPE_MODERN).expect("bundled map is valid");
     let mut camera = Camera::fit(map.world_size());
     ui::preload_font();
     let mut ui = Ui::default();
@@ -52,6 +54,7 @@ async fn main() {
     let mut phase = Phase::ChooseCountry { candidate: None };
     let mut units = Units::spawn_initial(&map);
     let mut selection = Selection::default();
+    let mut diplomacy = Diplomacy::default();
     // Where the right button went down, to tell a click (move order)
     // from a drag (pan).
     let mut right_press: Option<Vec2> = None;
@@ -92,7 +95,7 @@ async fn main() {
             let was_click = right_press.take().is_some_and(|p| p.distance(mouse) < 6.0);
             if let Some(target) = hovered.filter(|_| was_click) {
                 for &id in selection.selected() {
-                    units.order_move(&map, id, target);
+                    units.order_move(&map, &diplomacy, id, target);
                 }
             }
         }
@@ -114,8 +117,9 @@ async fn main() {
                 clock.slower();
             }
             for _ in 0..clock.update(get_frame_time()) {
-                units.tick(&map);
+                units.tick(&mut map, &diplomacy);
             }
+            selection.retain(|id| units.get(id).is_some());
         }
 
         let highlight = match phase {
@@ -125,11 +129,21 @@ async fn main() {
 
         clear_background(Color::from_rgba(20, 30, 45, 255));
         map.draw(&camera, mode, selected, hovered, highlight);
-        units.draw(&map, &camera, selection.selected());
-        draw_info(&mut ui, &map, &phase, selected);
-        if let Phase::Playing { .. } = phase {
-            if let Some(id) = draw_selection_panel(&mut ui, &map, &units, &selection) {
+        units.draw(&map, &diplomacy, &camera, selection.selected());
+        draw_info(&mut ui, &map, &diplomacy, &phase, selected);
+        if let Phase::Playing { player } = phase {
+            if let Some(id) = draw_selection_panel(&mut ui, &map, &diplomacy, &units, &selection) {
                 selection.click_row(id, shift_down());
+            }
+            // Another country's province selected (and no divisions):
+            // show that country, with the option to declare war.
+            let other = selected
+                .and_then(|c| map.owner_at(c))
+                .filter(|&o| o != player && selection.listed().is_empty());
+            if let Some(target) = other {
+                if draw_country_panel(&mut ui, &map, &diplomacy, player, target) {
+                    diplomacy.declare_war(player, target);
+                }
             }
         }
         match phase {
@@ -147,8 +161,26 @@ async fn main() {
 }
 
 /// Top-left panel: who you play, the selected province, and controls.
-fn draw_info(ui: &mut Ui, map: &Map, phase: &Phase, selected: Option<HexCoord>) {
-    ui.panel(Rect::new(0.0, 0.0, 440.0, 118.0));
+fn draw_info(
+    ui: &mut Ui,
+    map: &Map,
+    diplomacy: &Diplomacy,
+    phase: &Phase,
+    selected: Option<HexCoord>,
+) {
+    let enemies: Vec<&str> = match *phase {
+        Phase::Playing { player } => diplomacy
+            .enemies(player)
+            .map(|e| map.country(e).name.as_str())
+            .collect(),
+        Phase::ChooseCountry { .. } => Vec::new(),
+    };
+    let h = if enemies.is_empty() { 118.0 } else { 146.0 };
+    ui.panel(Rect::new(0.0, 0.0, 440.0, h));
+    if !enemies.is_empty() {
+        let text = format!("At war with: {}", enemies.join(", "));
+        draw_text(&text, 10.0, 134.0, 18.0, Color::new(1.0, 0.4, 0.35, 1.0));
+    }
     draw_text(&format!("FPS: {}", get_fps()), 10.0, 22.0, 20.0, GRAY);
 
     match *phase {
@@ -189,6 +221,7 @@ fn shift_down() -> bool {
 fn draw_selection_panel(
     ui: &mut Ui,
     map: &Map,
+    diplomacy: &Diplomacy,
     units: &Units,
     selection: &Selection,
 ) -> Option<DivisionId> {
@@ -220,12 +253,15 @@ fn draw_selection_panel(
     let mut clicked = None;
     let mut row_y = y + 36.0;
     for d in listed.iter().take(MAX_ROWS) {
-        let status = if d.path.is_empty() {
+        let orders = if units.is_attacking(diplomacy, d) {
+            "Attacking".to_owned()
+        } else if d.path.is_empty() {
             "Holding".to_owned()
         } else {
             let hours = d.hours_to_arrive(map);
-            format!("Moving, {} d {} h", hours / 24, hours % 24)
+            format!("Moving {}d {}h", hours / 24, hours % 24)
         };
+        let status = format!("Org {:.0}  Str {:.0}  {orders}", d.org, d.strength);
         let rect = Rect::new(6.0, row_y, W - 12.0, ROW_H);
         if ui.row(rect, &d.name(), &status, selection.is_selected(d.id)) {
             clicked = Some(d.id);
@@ -244,6 +280,36 @@ fn draw_selection_panel(
         GRAY,
     );
     clicked
+}
+
+/// Bottom-center panel about another country. Returns true when the
+/// player clicks "Declare war".
+fn draw_country_panel(
+    ui: &mut Ui,
+    map: &Map,
+    diplomacy: &Diplomacy,
+    player: CountryId,
+    other: CountryId,
+) -> bool {
+    const W: f32 = 380.0;
+    const H: f32 = 116.0;
+    let x = (screen_width() - W) / 2.0;
+    let y = screen_height() - H - 20.0;
+    ui.panel(Rect::new(x, y, W, H));
+    let c = map.country(other);
+    draw_rectangle(x + 16.0, y + 16.0, 26.0, 26.0, c.color);
+    draw_rectangle_lines(x + 16.0, y + 16.0, 26.0, 26.0, 1.0, WHITE);
+    draw_text(&c.name, x + 54.0, y + 38.0, 26.0, WHITE);
+    let provinces = format!("{} provinces", map.province_count(other));
+    draw_text(&provinces, x + 16.0, y + 64.0, 18.0, LIGHTGRAY);
+
+    if diplomacy.at_war(player, other) {
+        let red = Color::new(1.0, 0.4, 0.35, 1.0);
+        draw_text("At war", x + 16.0, y + 96.0, 24.0, red);
+        false
+    } else {
+        ui.button(Rect::new(x + 16.0, y + 74.0, W - 32.0, 30.0), "Declare war")
+    }
 }
 
 /// Bottom panel for picking a country. Returns the country once confirmed.

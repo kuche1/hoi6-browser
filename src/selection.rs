@@ -62,6 +62,12 @@ impl Selection {
             self.selected.push(id);
         }
     }
+
+    /// Drops divisions that no longer exist.
+    pub fn retain(&mut self, exists: impl Fn(DivisionId) -> bool) {
+        self.listed.retain(|&id| exists(id));
+        self.selected.retain(|&id| exists(id));
+    }
 }
 
 #[cfg(test)]

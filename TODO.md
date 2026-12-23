@@ -6,4 +6,7 @@
 - [ ] Microstates (Luxembourg, Andorra, Monaco, ...) are smaller than a hex and currently missing.
 - [ ] Feedback when a move order is impossible (e.g. a flash or a message).
 - [ ] Box selection of divisions (left drag).
-- [ ] Divisions can only move inside their own country until wars exist.
+- [ ] AI: other countries don't move, attack or declare war yet.
+- [ ] Peace deals; occupied provinces currently just change owner.
+- [ ] Reinforcement: lost strength never comes back.
+- [ ] Retreats are instant; they should take time like a move.
