@@ -1045,14 +1045,14 @@ fn draw_production(
             let right_w: f32 = right.iter().map(|(t, _)| width(t)).sum();
             draw_parts(x + W - 10.0 - right_w, ty, right, amber);
         };
-        let planned_reinforce = format!("{:.1} / day", guns * share);
-        let planned_train = format!("{:.1} / day", guns * (1.0 - share));
+        let planned_reinforce = format!("{:.1}", guns * share);
+        let planned_train = format!("{:.1}", guns * (1.0 - share));
         let actual_reinforce = format!("{reinforcing:.1} / day");
         if all_full {
             line(
                 y + 72.0,
-                &[("Reinforce ", false), (&percent, true), (" 0%", false)],
-                &[("Train ", false), (&train_percent, true), (" 100%", false)],
+                &[("Reinforce ", false), (percent.trim_end_matches('%'), true), (" 0%", false)],
+                &[("Train ", false), (train_percent.trim_end_matches('%'), true), (" 100%", false)],
             );
             line(
                 y + 94.0,
