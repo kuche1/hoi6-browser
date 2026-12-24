@@ -19,3 +19,4 @@
 - [ ] Multiplayer: the game ends only when everyone leaves; the host can't start a new one while others play.
 - [ ] Multiplayer: a player who reloads the page has to pick their country again (it's free for anyone meanwhile).
 - [ ] Multiplayer: no player names or chat.
+- [ ] Consider an equipment stockpile: guns not needed for reinforcement (army at full strength) build up a reserve, so losses can be replaced at once and the army kept at full strength.
