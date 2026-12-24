@@ -665,8 +665,9 @@ fn draw_tooltip(text: &str, anchor: Rect) {
     draw_text(text, x + 8.0, y + 18.0, 18.0, WHITE);
 }
 
-/// Top-right panel under the clock: industry, training progress, the
-/// reinforce/train slider and which front new divisions join.
+/// Top-right panels under the clock: industry and where it goes (the
+/// reinforce/train slider), then training (progress, the strength new
+/// divisions deploy at and which front they join).
 /// Returns the commands for what the player changed.
 fn draw_production(
     ui: &mut Ui,
@@ -676,71 +677,67 @@ fn draw_production(
 ) -> Vec<Command> {
     let mut commands = Vec::new();
     const W: f32 = 380.0;
-    const H: f32 = 182.0;
     let x = screen_width() - W;
-    let y = 92.0;
-    ui.panel(Rect::new(x, y, W, H));
-    let industry = production.industry(player);
-    draw_text(
-        &format!("Industry  {industry:.1} / day"),
-        x + 10.0,
-        y + 24.0,
-        20.0,
-        WHITE,
-    );
+    let green = Color::new(0.3, 0.85, 0.3, 1.0);
+    let amber = Color::new(0.95, 0.7, 0.2, 1.0);
+    // `text` at the left and `value` at the right edge of the panel.
+    let row = |text: &str, value: &str, y: f32, color: Color| {
+        draw_text(text, x + 10.0, y, 18.0, color);
+        let w = measure_text(value, None, 18, 1.0).width;
+        draw_text(value, x + W - 10.0 - w, y, 18.0, color);
+    };
 
+    // Industry, and how it splits between reinforcing and training.
+    const H1: f32 = 98.0;
+    let y = 92.0;
+    ui.panel(Rect::new(x, y, W, H1));
+    let industry = production.industry(player);
+    draw_text(&format!("Industry  {industry:.1} / day"), x + 10.0, y + 24.0, 20.0, WHITE);
+    // With every division at full strength the reinforce share isn't
+    // needed and goes to training too.
+    let share = production.reinforce_share(player);
+    let all_full = !units.has_damaged(player);
+    let reinforcing = if all_full { 0.0 } else { industry * share };
+    let (reinforce, reinforce_color) = if all_full {
+        (format!("Reinforce {:.0}% (fully mustered)", share * 100.0), GRAY)
+    } else {
+        (format!("Reinforce {:.0}%", share * 100.0), green)
+    };
+    let train_share = if all_full { 1.0 } else { 1.0 - share };
+    row(&reinforce, &format!("{reinforcing:.1} / day"), y + 48.0, reinforce_color);
+    row(
+        &format!("Train {:.0}%", train_share * 100.0),
+        &format!("{:.1} / day", industry - reinforcing),
+        y + 70.0,
+        amber,
+    );
+    let new_share = ui.slider("reinforce", Rect::new(x + 14.0, y + 82.0, W - 28.0, 6.0), share);
+    if new_share != share {
+        commands.push(Command::SetReinforceShare(new_share));
+    }
+
+    // Training the next division.
+    const H2: f32 = 120.0;
+    let y = y + H1 + 4.0;
+    ui.panel(Rect::new(x, y, W, H2));
     let status = match production.hours_to_next(player, units) {
         Some(hours) => format!("Next division in {:.0} d", (hours / 24.0).ceil()),
         None => "No industry".to_owned(),
     };
-    draw_text(&status, x + 10.0, y + 46.0, 18.0, LIGHTGRAY);
+    draw_text(&status, x + 10.0, y + 24.0, 20.0, WHITE);
     let fraction = (production.progress(player) / production.division_cost(player)).clamp(0.0, 1.0);
-    let bar = Rect::new(x + 10.0, y + 54.0, W - 20.0, 6.0);
+    let bar = Rect::new(x + 10.0, y + 32.0, W - 20.0, 6.0);
     draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
-    let amber = Color::new(0.95, 0.7, 0.2, 1.0);
     draw_rectangle(bar.x, bar.y, bar.w * fraction, bar.h, amber);
-
-    // With every division at full strength, the reinforce share isn't
-    // needed and goes to training too; say so instead of the slider split.
-    let share = production.reinforce_share(player);
-    let all_full = !units.has_damaged(player);
-    let (reinforce, reinforce_color, train) = if all_full {
-        (
-            format!("Reinforce {:.0}% (fully mustered)", share * 100.0),
-            GRAY,
-            "Train 100%".to_owned(),
-        )
-    } else {
-        (
-            format!("Reinforce {:.0}%", share * 100.0),
-            Color::new(0.3, 0.85, 0.3, 1.0),
-            format!("Train {:.0}%", (1.0 - share) * 100.0),
-        )
-    };
-    draw_text(&reinforce, x + 10.0, y + 80.0, 18.0, reinforce_color);
-    let dims = measure_text(&train, None, 18, 1.0);
-    draw_text(&train, x + W - 10.0 - dims.width, y + 80.0, 18.0, amber);
-    let new_share = ui.slider(
-        "reinforce",
-        Rect::new(x + 14.0, y + 90.0, W - 28.0, 6.0),
-        share,
-    );
-    if new_share != share {
-        commands.push(Command::SetReinforceShare(new_share));
-    }
 
     // How equipped new divisions are when deployed: the slider's track
     // runs from the minimum to full, in steps of 5%.
     let deploy = production.deploy_strength(player);
     let min = production::MIN_DEPLOY_STRENGTH;
     let text = format!("Deploy new divisions at {:.0}% strength", deploy * 100.0);
-    draw_text(&text, x + 10.0, y + 118.0, 18.0, LIGHTGRAY);
+    draw_text(&text, x + 10.0, y + 58.0, 18.0, LIGHTGRAY);
     let track = (deploy - min) / (1.0 - min);
-    let new_track = ui.slider(
-        "deploy",
-        Rect::new(x + 14.0, y + 128.0, W - 28.0, 6.0),
-        track,
-    );
+    let new_track = ui.slider("deploy", Rect::new(x + 14.0, y + 68.0, W - 28.0, 6.0), track);
     if new_track != track {
         let new_deploy = ((min + new_track * (1.0 - min)) * 20.0).round() / 20.0;
         if new_deploy != deploy {
@@ -751,10 +748,10 @@ fn draw_production(
     // Which front newly trained divisions join; click to switch.
     let front = production.new_front(player);
     let label = match front {
-        Front::Attack => "New divisions: attack front",
-        _ => "New divisions: hold front",
+        Front::Attack => "New Divisions Order: Attack Front",
+        _ => "New Divisions Order: Hold Front",
     };
-    if ui.button(Rect::new(x + 10.0, y + 146.0, W - 20.0, 28.0), label) {
+    if ui.button(Rect::new(x + 10.0, y + 84.0, W - 20.0, 28.0), label) {
         let other = if front == Front::Attack {
             Front::Hold
         } else {
