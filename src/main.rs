@@ -882,7 +882,7 @@ fn draw_production(
     if *open == Some(InfoBox::Industry) {
         const H0: f32 = 130.0;
         ui.panel(Rect::new(x, y, W, H0));
-        draw_text(&format!("Industry  {industry:.1} / day"), x + 10.0, y + 24.0, 20.0, WHITE);
+        draw_text(&format!("Total {industry:.1} / day"), x + 10.0, y + 24.0, 18.0, WHITE);
         let blue = Color::new(0.45, 0.7, 1.0, 1.0);
         // How many factories stand on the player's land.
         let count = (production.factory_industry(player) / production::FACTORY_INDUSTRY).round() as u32;
@@ -924,7 +924,7 @@ fn draw_production(
     if *open == Some(InfoBox::Guns) {
         const H1: f32 = 98.0;
         ui.panel(Rect::new(x, y, W, H1));
-        draw_text(&format!("Guns  {guns:.1} / day"), x + 10.0, y + 24.0, 20.0, WHITE);
+        draw_text(&format!("Total {guns:.1} / day"), x + 10.0, y + 24.0, 18.0, WHITE);
         // With every division at full strength the reinforce share isn't
         // needed and goes to training too.
         let share = production.reinforce_share(player);
@@ -961,9 +961,8 @@ fn draw_production(
     // Logistics: how far the army is from full strength, and how long
     // until it is.
     if *open == Some(InfoBox::Logistics) {
-        const H_ARMY: f32 = 70.0 + GRAPH_H + 26.0;
+        const H_ARMY: f32 = 48.0 + GRAPH_H + 26.0;
         ui.panel(Rect::new(x, y, W, H_ARMY));
-        draw_text("Logistics", x + 10.0, y + 24.0, 20.0, WHITE);
         let (have, full) = units.army_strength(player);
         let (text, color) = match production.hours_to_full(player, units) {
             Some(0.0) => ("Army fully reinforced".to_owned(), GRAY),
@@ -971,26 +970,25 @@ fn draw_production(
             None => ("Army not being reinforced".to_owned(), LIGHTGRAY),
         };
         let percent = if full > 0.0 { have / full } else { 1.0 };
-        row(&text, &format!("{:.0}%", percent * 100.0), y + 46.0, color);
-        let bar = Rect::new(x + 10.0, y + 54.0, W - 20.0, 6.0);
+        row(&text, &format!("{:.0}%", percent * 100.0), y + 24.0, color);
+        let bar = Rect::new(x + 10.0, y + 32.0, W - 20.0, 6.0);
         draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
         draw_rectangle(bar.x, bar.y, bar.w * percent, bar.h, green);
-        let graph = Rect::new(x + 10.0, y + 72.0, W - 20.0, GRAPH_H);
+        let graph = Rect::new(x + 10.0, y + 50.0, W - 20.0, GRAPH_H);
         draw_strength_graph(graph, history, green);
     }
 
     // Train units: the next division.
     if *open == Some(InfoBox::TrainUnits) {
-        const H2: f32 = 142.0;
+        const H2: f32 = 120.0;
         ui.panel(Rect::new(x, y, W, H2));
-        draw_text("Train Units", x + 10.0, y + 24.0, 20.0, WHITE);
         let status = match production.hours_to_next(player, units) {
             Some(hours) => format!("Next division in {:.0} d", (hours / 24.0).ceil()),
             None => "No industry".to_owned(),
         };
-        draw_text(&status, x + 10.0, y + 46.0, 18.0, LIGHTGRAY);
+        draw_text(&status, x + 10.0, y + 24.0, 18.0, LIGHTGRAY);
         let fraction = (production.progress(player) / production.division_cost(player)).clamp(0.0, 1.0);
-        let bar = Rect::new(x + 10.0, y + 54.0, W - 20.0, 6.0);
+        let bar = Rect::new(x + 10.0, y + 32.0, W - 20.0, 6.0);
         draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
         draw_rectangle(bar.x, bar.y, bar.w * fraction, bar.h, amber);
 
@@ -999,9 +997,9 @@ fn draw_production(
         let deploy = production.deploy_strength(player);
         let min = production::MIN_DEPLOY_STRENGTH;
         let text = format!("Deploy new divisions at {:.0}% strength", deploy * 100.0);
-        draw_text(&text, x + 10.0, y + 80.0, 18.0, LIGHTGRAY);
+        draw_text(&text, x + 10.0, y + 58.0, 18.0, LIGHTGRAY);
         let track = (deploy - min) / (1.0 - min);
-        let new_track = ui.slider("deploy", Rect::new(x + 14.0, y + 90.0, W - 28.0, 6.0), track);
+        let new_track = ui.slider("deploy", Rect::new(x + 14.0, y + 68.0, W - 28.0, 6.0), track);
         if new_track != track {
             let new_deploy = ((min + new_track * (1.0 - min)) * 20.0).round() / 20.0;
             if new_deploy != deploy {
@@ -1018,7 +1016,7 @@ fn draw_production(
             None => "All Enemies",
         };
         let label = format!("New Divisions: Front {kind} vs {against}");
-        let button = Rect::new(x + 10.0, y + 106.0, W - 20.0, 28.0);
+        let button = Rect::new(x + 10.0, y + 84.0, W - 20.0, 28.0);
         if button.contains(Vec2::from(mouse_position())) {
             ui.tooltip("Joins the front you set up last; click: Atk/Def", button);
         }
