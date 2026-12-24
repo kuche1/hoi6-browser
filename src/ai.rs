@@ -11,7 +11,8 @@
 //!    Without enough divisions for every province they spread out along
 //!    the front instead of filling it from one end. Divisions left over
 //!    help on allies' fronts: provinces of co-belligerents (see
-//!    [`Diplomacy::co_belligerents`]) next to its enemies, one each;
+//!    [`Diplomacy::co_belligerents`]) next to its enemies, one each; any
+//!    still left join the front too, spread evenly over it;
 //! 3. lets rested front divisions push into neighbouring enemy provinces:
 //!    one into each empty one, and together into a defended one when
 //!    their combined organization clearly outmatches the defenders'.
@@ -158,6 +159,27 @@ fn run_country(
         })
         .map(|d| (d.id, d.path.last().copied().unwrap_or(d.pos), d.org))
         .collect();
+
+    // More divisions than the front and the allies' fronts want: the rest
+    // go to the front too, spread evenly, threatened provinces first.
+    let needed: usize = wanted.values().sum::<usize>() + allied_front.len();
+    if !wanted.is_empty() && free.len() > needed {
+        let extra = free.len() - needed;
+        let mut order: Vec<HexCoord> = Vec::new();
+        for want in (1..=wanted.values().copied().max().unwrap_or(1)).rev() {
+            let level: Vec<HexCoord> = wanted
+                .iter()
+                .filter(|&(_, &w)| w == want)
+                .map(|(&c, _)| c)
+                .collect();
+            let spread = spread_out(level, &order);
+            order.extend(spread);
+        }
+        let (each, rest) = (extra / order.len(), extra % order.len());
+        for (i, c) in order.iter().enumerate() {
+            *wanted.get_mut(c).unwrap() += each + usize::from(i < rest);
+        }
+    }
 
     // 2. Divisions already standing on (or heading to) a front slot keep it.
     let mut filled: HashMap<HexCoord, usize> = HashMap::new();
@@ -525,18 +547,38 @@ mod tests {
         units.set_front_against(to_b, Front::Hold, Some(b));
         units.set_front_against(to_c, Front::Hold, Some(c));
         units.set_front_against(on_border, Front::Attack, Some(b));
-        run(&mut units, &map, &diplomacy, &[a]);
-        // The border province already has `on_border`; a second division
-        // is wanted only where B's divisions stand next to it.
-        assert!(units.get(to_b).unwrap().path.is_empty());
-        assert!(units.get(to_c).unwrap().path.is_empty());
-        assert!(units.get(on_border).unwrap().path.is_empty(), "no attack at peace");
-
-        // With B's division next door the border wants two.
-        units.add(b, HexCoord::new(2, 0));
+        // The border province already has `on_border`; `to_b` joins it
+        // anyway (every front division goes to the front).
         run(&mut units, &map, &diplomacy, &[a]);
         assert_eq!(units.get(to_b).unwrap().path, vec![HexCoord::new(1, 0)]);
+        assert!(units.get(to_c).unwrap().path.is_empty());
         assert!(units.get(on_border).unwrap().path.is_empty(), "no attack at peace");
+    }
+
+    #[test]
+    fn surplus_front_divisions_spread_over_the_front() {
+        // Ten rows of AAA AAA BBB at war, and thirty divisions: three on
+        // each front province, none left behind.
+        let rows = "AAA AAA BBB\n".repeat(10);
+        let text = format!(
+            "size 3 10\ncountry AAA 1 1 1 A\ncountry BBB 2 2 2 B\ngrid\n{rows}terrain\n{}",
+            "ppp\n".repeat(10)
+        );
+        let map = Map::parse(&text).unwrap();
+        let a = map.owner_at(HexCoord::new(0, 0)).unwrap();
+        let b = map.owner_at(HexCoord::new(2, 0)).unwrap();
+        let mut diplomacy = Diplomacy::default();
+        diplomacy.declare_war(a, b);
+        let mut units = Units::default();
+        let ids: Vec<_> = (0..30).map(|_| units.add(a, HexCoord::new(0, 5))).collect();
+        run(&mut units, &map, &diplomacy, &[]);
+        let mut per_row = [0; 10];
+        for id in ids {
+            let dest = *units.get(id).unwrap().path.last().expect("every division moves");
+            assert_eq!(dest.col, 1);
+            per_row[dest.row as usize] += 1;
+        }
+        assert_eq!(per_row, [3; 10]);
     }
 
     #[test]

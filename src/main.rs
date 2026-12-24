@@ -1168,7 +1168,7 @@ fn draw_clock(ui: &mut Ui, clock: &Clock, controls: bool) -> Vec<Command> {
             ui.tooltip(tip, pause);
         }
     }
-    let (bw, gap) = (44.0, 6.0);
+    let (bw, gap) = (38.0, 6.0);
     for speed in 1..=clock::SPEEDS {
         let rect = Rect::new(
             pause.right() + gap + f32::from(speed - 1) * (bw + gap),
