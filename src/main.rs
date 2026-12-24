@@ -1020,10 +1020,10 @@ fn draw_production(
 
     // Guns, and how they split between reinforcing and training.
     if *open == Some(InfoBox::Guns) {
-        const H1: f32 = 260.0;
+        const H1: f32 = 224.0;
         ui.panel(Rect::new(x, y, W, H1));
         draw_group(x, W, "Quota", y + 32.0, y + 138.0);
-        draw_group(x, W, "Stockpile", y + 170.0, y + 252.0);
+        draw_group(x, W, "Stockpile", y + 170.0, y + 216.0);
         draw_text(&format!("Total {guns:.1} / day"), x + 10.0, y + 56.0, 18.0, WHITE);
         // The reinforce share goes to damaged divisions, then to the
         // stockpile; with neither needing it, it goes to training too.
@@ -1143,13 +1143,6 @@ fn draw_production(
                 commands.push(Command::SetStockpileShare(new_share));
             }
         }
-        let stock = production.stockpile(player);
-        let target = production.stockpile_target(player, units);
-        row("Stockpiled", &format!("{stock:.1} / {target:.1}"), y + 232.0, LIGHTGRAY);
-        let fraction = if target > 0.0 { (stock / target).min(1.0) } else { 0.0 };
-        let bar = Rect::new(x + 10.0, y + 240.0, W - 20.0, 6.0);
-        draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
-        draw_rectangle(bar.x, bar.y, bar.w * fraction, bar.h, STOCK_COLOR);
     }
 
     // Logistics: how far the army is from full strength, and how long
