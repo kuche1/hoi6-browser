@@ -338,6 +338,18 @@ impl Production {
         (reinforcing, stockpiling, guns - reinforcing - stockpiling)
     }
 
+    /// Hours until `country`'s stockpile reaches its target at the current
+    /// shares: `Some(0.0)` if it is there, `None` if nothing goes to it
+    /// (e.g. while divisions are being reinforced).
+    pub fn hours_to_stockpile_full(&self, country: CountryId, units: &Units) -> Option<f32> {
+        let missing = self.stockpile_target(country, units) - self.stockpile(country);
+        if missing <= 0.0 {
+            return Some(0.0);
+        }
+        let per_hour = self.gun_use(country, units).1 / 24.0 / STRENGTH_COST;
+        (per_hour > 0.0).then(|| missing / per_hour)
+    }
+
     /// Share of full strength `country`'s new divisions are deployed at.
     pub fn deploy_strength(&self, country: CountryId) -> f32 {
         self.deploy_strength
@@ -784,6 +796,23 @@ puppp
         let d = units.get(id).unwrap();
         assert!((d.strength - (50.0 + REINFORCE_PER_HOUR)).abs() < 1e-3, "{}", d.strength);
         assert!((p.stockpile(a) - (1000.0 - REINFORCE_PER_HOUR)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn time_to_full_stockpile() {
+        let (map, a, _) = setup();
+        let mut p = Production::new(&map);
+        let mut units = Units::default();
+        let id = units.add(a, HexCoord::new(0, 0));
+        p.set_stockpile_share(a, 0.1);
+        let per_hour = p.guns(a) * p.reinforce_share(a) / 24.0 / STRENGTH_COST;
+        let hours = p.hours_to_stockpile_full(a, &units).unwrap();
+        assert!((hours - 10.0 / per_hour).abs() < 1e-2);
+        // Reinforcing comes first: nothing goes to the stockpile.
+        units.damage_for_test(id, 10.0);
+        assert_eq!(p.hours_to_stockpile_full(a, &units), None);
+        p.stockpile.insert(a, 10.0);
+        assert_eq!(p.hours_to_stockpile_full(a, &units), Some(0.0));
     }
 
     #[test]

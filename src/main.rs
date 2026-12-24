@@ -1179,7 +1179,7 @@ fn draw_production(
             None => "Not being reinforced".to_owned(),
         };
         let percent = if full > 0.0 { have / full } else { 1.0 };
-        let figure = format!("{:.0}%", percent * 100.0);
+        let figure = format!("{have:.1} / {full:.1}");
         let top = y + 32.0;
         section("Army Strength", top, &text, &figure, percent, &history.days, 1.0, 0.1, green);
 
@@ -1188,8 +1188,12 @@ fn draw_production(
         let stock = production.stockpile(player);
         let target = production.stockpile_target(player, units);
         let share = if full > 0.0 { stock / full } else { 0.0 };
-        let text = format!("Stockpiled {stock:.1} / {target:.1}");
-        let figure = format!("{:.1}%", share * 100.0);
+        let text = match production.hours_to_stockpile_full(player, units) {
+            Some(0.0) => "Full".to_owned(),
+            Some(hours) => format!("Full in {}", countdown(hours.ceil() as u32)),
+            None => "Not filling".to_owned(),
+        };
+        let figure = format!("{stock:.1} / {target:.1}");
         let fill = if target > 0.0 { stock / target } else { 0.0 };
         // Up to the largest target, or higher if it holds more than that.
         let peak = history.stockpile.iter().copied().fold(share, f32::max);
