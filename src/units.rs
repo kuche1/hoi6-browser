@@ -518,7 +518,7 @@ impl Units {
             if retreating {
                 // Cut off: the enemy captured the province it falls back to.
                 // The enemies there take its equipment.
-                if map.owner_at(next) != Some(owner) {
+                if !map.owner_at(next).is_some_and(|o| friendly(diplomacy, owner, o)) {
                     let captors: Vec<usize> = (0..n)
                         .filter(|&j| {
                             let e = &self.divisions[j];
@@ -533,6 +533,13 @@ impl Units {
             // An enemy got there first this hour: wait at the border,
             // keeping the progress, and attack it next hour instead of
             // walking in beside it.
+            // The way ahead closed (the war that let it pass through
+            // another country's land ended): stop here.
+            if !retreating && !may_enter(map, diplomacy, owner, next) {
+                self.divisions[i].path.clear();
+                self.divisions[i].progress = 0;
+                continue;
+            }
             let arriving = self.divisions[i].progress + 1 >= province_cost(map, next);
             let taken = self.divisions.iter().any(|e| {
                 e.pos == next
@@ -584,7 +591,7 @@ impl Units {
     }
 
     /// Where division `i` can fall back to: a neighbouring province of its
-    /// own country with no enemies in it or heading into it, as far from
+    /// own country (or a co-belligerent's) with no enemies in it or heading into it, as far from
     /// the attack as possible.
     fn retreat_target(&self, map: &Map, diplomacy: &Diplomacy, i: usize) -> Option<HexCoord> {
         let d = &self.divisions[i];
@@ -598,8 +605,10 @@ impl Units {
             .neighbors()
             .into_iter()
             .filter(|&c| {
-                map.get(c)
-                    .is_some_and(|p| p.owner == Some(d.owner) && move_hours(p.terrain).is_some())
+                map.get(c).is_some_and(|p| {
+                    p.owner.is_some_and(|o| friendly(diplomacy, d.owner, o))
+                        && move_hours(p.terrain).is_some()
+                })
                     && !self.enemy_at(diplomacy, d.owner, c)
                     && !self.under_attack(diplomacy, d.owner, c)
             })
@@ -994,8 +1003,26 @@ fn nearest_index(points: &[HexCoord], c: HexCoord) -> usize {
         .expect("points is not empty")
 }
 
+/// Whether `land` is `owner`'s own or a co-belligerent's: land its
+/// divisions may pass through without taking it.
+fn friendly(diplomacy: &Diplomacy, owner: CountryId, land: CountryId) -> bool {
+    land == owner || diplomacy.co_belligerents(owner, land)
+}
+
+/// Whether `owner`'s divisions may enter `coord`: friendly land (see
+/// [`friendly`]), enemy land, or ownerless shallows, and not impassable.
+fn may_enter(map: &Map, diplomacy: &Diplomacy, owner: CountryId, coord: HexCoord) -> bool {
+    map.get(coord).is_some_and(|p| {
+        let allowed = match p.owner {
+            Some(o) => friendly(diplomacy, owner, o) || diplomacy.at_war(owner, o),
+            None => p.terrain == Terrain::Shallows,
+        };
+        allowed && move_hours(p.terrain).is_some()
+    })
+}
+
 /// Cheapest path from `start` to `goal` (A*), excluding `start`, through
-/// land of `owner` or of countries it is at war with.
+/// land `owner`'s divisions may enter (see [`may_enter`]).
 pub fn find_path(
     map: &Map,
     diplomacy: &Diplomacy,
@@ -1003,16 +1030,7 @@ pub fn find_path(
     start: HexCoord,
     goal: HexCoord,
 ) -> Option<Vec<HexCoord>> {
-    let passable = |c: HexCoord| {
-        map.get(c).is_some_and(|p| {
-            // Own land, enemy land, or ownerless shallows.
-            let allowed = match p.owner {
-                Some(o) => o == owner || diplomacy.at_war(owner, o),
-                None => p.terrain == Terrain::Shallows,
-            };
-            allowed && move_hours(p.terrain).is_some()
-        })
-    };
+    let passable = |c: HexCoord| may_enter(map, diplomacy, owner, c);
     if !passable(goal) {
         return None;
     }
@@ -1178,6 +1196,40 @@ pppp
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn co_belligerents_pass_through_each_others_land() {
+        // AAA BBB CCC CCC: A can reach C only through B.
+        let text = "size 4 1\ncountry AAA 1 1 1 A\ncountry BBB 2 2 2 B\n\
+                    country CCC 3 3 3 C\ngrid\nAAA BBB CCC CCC\nterrain\npppp\n";
+        let mut map = Map::parse(text).unwrap();
+        let [a, b, c] = [0, 1, 2].map(|col| map.owner_at(HexCoord::new(col, 0)).unwrap());
+        let mut diplomacy = Diplomacy::default();
+        diplomacy.declare_war(a, c);
+        let (start, goal) = (HexCoord::new(0, 0), HexCoord::new(3, 0));
+        assert!(find_path(&map, &diplomacy, a, start, goal).is_none(), "B is neutral");
+
+        diplomacy.declare_war(b, c);
+        let mut units = Units::default();
+        let id = units.add(a, start);
+        units.order_move(&map, &diplomacy, id, HexCoord::new(1, 0));
+        for _ in 0..48 {
+            units.tick(&mut map, &diplomacy);
+        }
+        assert_eq!(units.get(id).unwrap().pos, HexCoord::new(1, 0));
+        assert_eq!(map.owner_at(HexCoord::new(1, 0)), Some(b), "passing doesn't take it");
+        assert!(find_path(&map, &diplomacy, a, start, goal).is_some());
+
+        // B's war ends while another division is on its way through B:
+        // it stops at the border instead of walking into neutral land.
+        let other = units.add(a, start);
+        units.order_move(&map, &diplomacy, other, goal);
+        let mut only_a = Diplomacy::default();
+        only_a.declare_war(a, c);
+        units.tick(&mut map, &only_a);
+        let d = units.get(other).unwrap();
+        assert_eq!((d.pos, d.path.len()), (start, 0));
     }
 
     #[test]
