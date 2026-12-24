@@ -839,7 +839,7 @@ fn draw_production(
 
     // Industry, and how it splits between factories and guns.
     const H0: f32 = 130.0;
-    let y = 92.0;
+    let y = 0.0;
     ui.panel(Rect::new(x, y, W, H0));
     let industry = production.industry(player);
     draw_text(&format!("Industry  {industry:.1} / day"), x + 10.0, y + 24.0, 20.0, WHITE);
@@ -1295,7 +1295,7 @@ fn draw_country_picker(
 /// it shows buttons for that and returns the commands clicked.
 fn draw_clock(ui: &mut Ui, clock: &Clock, controls: bool) -> Vec<Command> {
     const W: f32 = 380.0;
-    let x = screen_width() - W;
+    let x = ((screen_width() - W) / 2.0).round();
     ui.panel(Rect::new(x, 0.0, W, 86.0));
     draw_text(&clock.date.to_string(), x + 10.0, 26.0, 24.0, WHITE);
 
