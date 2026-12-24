@@ -22,3 +22,4 @@
 - [ ] Consider an equipment stockpile: guns not needed for reinforcement (army at full strength) build up a reserve, so losses can be replaced at once and the army kept at full strength.
 - [ ] Training time: a newly built division should train for a while before it deploys, instead of appearing at once when its guns are paid.
 - [ ] Army upkeep: each division should cost industry (or guns) per day to maintain, so a bigger army isn't free.
+- [ ] Rename the crate, binary and repo from `hoi6-browser` / `hoi6_browser` to `salient` (Cargo.toml, imports, web/ wasm file name, run.sh).

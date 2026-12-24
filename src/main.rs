@@ -369,7 +369,8 @@ async fn main() {
                 commands.extend(draw_clock(&mut ui, &game.clock, controls_clock));
                 let (have, full) = units.army_strength(player);
                 let percent = if full > 0.0 { have / full } else { 1.0 };
-                strength_history.record(player, &game.clock.date, percent);
+                let stockpile = game.production.stockpile(player) / full.max(1.0);
+                strength_history.record(player, &game.clock.date, percent, stockpile);
                 commands.extend(draw_production(
                     &mut ui,
                     &game.production,
@@ -777,8 +778,12 @@ fn draw_selection_panel(
 
 /// Days of army strength the logistics graph shows.
 const HISTORY_DAYS: usize = 180;
-/// Height of the logistics graph.
-const GRAPH_H: f32 = 280.0;
+/// Height of the logistics graph of army strength...
+const GRAPH_H: f32 = 180.0;
+/// ...and of the stockpile.
+const STOCK_GRAPH_H: f32 = 100.0;
+/// Color of the stockpile in the Guns and Logistics boxes.
+const STOCK_COLOR: Color = Color::new(0.55, 0.75, 0.95, 1.0);
 
 /// The player's army strength (0..=1) once a game day, for the
 /// logistics graph. Kept by the client, so it starts when the game is
@@ -787,11 +792,20 @@ const GRAPH_H: f32 = 280.0;
 struct StrengthHistory {
     player: Option<CountryId>,
     last_day: Option<(i32, u8, u8)>,
+    /// Army strength, 0..=1 of full.
     days: std::collections::VecDeque<f32>,
+    /// Stockpile, as a share of the army's full strength.
+    stockpile: std::collections::VecDeque<f32>,
 }
 
 impl StrengthHistory {
-    fn record(&mut self, player: CountryId, date: &hoi6_browser::clock::Date, percent: f32) {
+    fn record(
+        &mut self,
+        player: CountryId,
+        date: &hoi6_browser::clock::Date,
+        percent: f32,
+        stockpile: f32,
+    ) {
         if self.player != Some(player) {
             *self = Self {
                 player: Some(player),
@@ -800,46 +814,60 @@ impl StrengthHistory {
         }
         let day = (date.year, date.month, date.day);
         if self.last_day == Some(day) {
-            // Same day: keep the latest value.
+            // Same day: keep the latest values.
             if let Some(last) = self.days.back_mut() {
                 *last = percent;
+            }
+            if let Some(last) = self.stockpile.back_mut() {
+                *last = stockpile;
             }
             return;
         }
         self.last_day = Some(day);
         self.days.push_back(percent);
+        self.stockpile.push_back(stockpile);
         if self.days.len() > HISTORY_DAYS {
             self.days.pop_front();
+            self.stockpile.pop_front();
         }
     }
 }
 
-/// Army strength over the last days as a line, 0% at the bottom and
-/// 100% at the top, newest on the right. The percent labels sit in a
-/// gutter on the left, so the line never covers them.
-fn draw_strength_graph(rect: Rect, history: &StrengthHistory, color: Color) {
+/// `days` (shares, newest last) as a line, 0% at the bottom and `top` at
+/// the top, with a guide line and label every `step`. The percent labels
+/// sit in a gutter on the left, so the line never covers them.
+fn draw_history_graph(
+    rect: Rect,
+    days: &std::collections::VecDeque<f32>,
+    top: f32,
+    step: f32,
+    color: Color,
+) {
     const GUTTER: f32 = 42.0;
     let plot = Rect::new(rect.x + GUTTER, rect.y, rect.w - GUTTER, rect.h);
     // As dark as the panel's bars.
     draw_rectangle(plot.x, plot.y, plot.w, plot.h, Color::new(0.0, 0.0, 0.0, 0.7));
     let guide = Color::new(1.0, 1.0, 1.0, 0.12);
-    for tenth in 0..=10 {
-        let level = tenth as f32 / 10.0;
-        let label = &format!("{}%", tenth * 10);
-        let gy = plot.y + plot.h * (1.0 - level);
+    let steps = (top / step).round() as u32;
+    for k in 0..=steps {
+        let level = k as f32 * step;
+        let label = &format!("{:.0}%", level * 100.0);
+        let gy = plot.y + plot.h * (1.0 - level / top);
         draw_line(plot.x, gy, plot.x + plot.w, gy, 1.0, guide);
         let dims = measure_text(label, None, 16, 1.0);
         let ty = (gy + dims.offset_y / 2.0).clamp(rect.y + dims.offset_y, rect.y + rect.h);
         shadowed_text(label, plot.x - 5.0 - dims.width, ty, 16.0, LIGHTGRAY);
     }
     let step = plot.w / (HISTORY_DAYS - 1) as f32;
-    let start = plot.x + plot.w - (history.days.len().max(1) - 1) as f32 * step;
-    let point = |i: usize, p: f32| vec2(start + i as f32 * step, plot.y + plot.h * (1.0 - p.clamp(0.0, 1.0)));
-    for (i, pair) in history.days.iter().collect::<Vec<_>>().windows(2).enumerate() {
+    let start = plot.x + plot.w - (days.len().max(1) - 1) as f32 * step;
+    let point = |i: usize, p: f32| {
+        vec2(start + i as f32 * step, plot.y + plot.h * (1.0 - (p / top).clamp(0.0, 1.0)))
+    };
+    for (i, pair) in days.iter().collect::<Vec<_>>().windows(2).enumerate() {
         let (a, b) = (point(i, *pair[0]), point(i + 1, *pair[1]));
         draw_line(a.x, a.y, b.x, b.y, 2.0, color);
     }
-    let shown = history.days.len();
+    let shown = days.len();
     let label = format!("Last {shown} day{}", if shown == 1 { "" } else { "s" });
     let w = measure_text(&label, None, 16, 1.0).width;
     shadowed_text(&label, plot.x + plot.w - w, plot.y + plot.h + 18.0, 16.0, LIGHTGRAY);
@@ -1001,14 +1029,16 @@ fn draw_production(
 
     // Guns, and how they split between reinforcing and training.
     if *open == Some(InfoBox::Guns) {
-        const H1: f32 = 106.0;
+        const H1: f32 = 188.0;
         ui.panel(Rect::new(x, y, W, H1));
         draw_text(&format!("Total {guns:.1} / day"), x + 10.0, y + 24.0, 18.0, WHITE);
-        // With every division at full strength the reinforce share isn't
-        // needed and goes to training too.
+        // The reinforce share goes to damaged divisions, then to the
+        // stockpile; with neither needing it, it goes to training too.
         let share = production.reinforce_share(player);
-        let all_full = !units.has_damaged(player);
-        let reinforcing = if all_full { 0.0 } else { guns * share };
+        let (to_divisions, to_stockpile, _) = production.gun_use(player, units);
+        let army_full = !units.has_damaged(player);
+        let all_full = to_divisions + to_stockpile == 0.0;
+        let reinforcing = to_divisions + to_stockpile;
         let percent = format!("{:.0}%", share * 100.0);
         let train_percent = format!("{:.0}%", (1.0 - share) * 100.0);
         let training = format!("{:.1} / day", guns - reinforcing);
@@ -1060,10 +1090,15 @@ fn draw_production(
                 &[(&planned_train, true), (" ", false), (&training, false)],
             );
             // Why: on the total's line.
-            let note = "Army at Full Strength";
+            let note = "Army and Stockpile Full";
             let w = width(note);
             draw_text(note, x + W - 10.0 - w, y + 24.0, 18.0, GRAY);
         } else {
+            if army_full {
+                let note = "Army Full: Stockpiling";
+                let w = width(note);
+                draw_text(note, x + W - 10.0 - w, y + 24.0, 18.0, GRAY);
+            }
             line(
                 y + 72.0,
                 &[("Reinforce ", false), (&percent, false)],
@@ -1071,12 +1106,65 @@ fn draw_production(
             );
             line(y + 94.0, &[(&actual_reinforce, false)], &[(&training, false)]);
         }
+
+        // The stockpile: equipment kept back to refill divisions at once.
+        // Its slider runs 0..MAX_STOCKPILE_SHARE in 1% steps.
+        draw_line(x + 10.0, y + 108.0, x + W - 10.0, y + 108.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.15));
+        let stock_share = production.stockpile_share(player);
+        let max = production::MAX_STOCKPILE_SHARE;
+        let text = format!("Stockpile {:.0}% of Army Strength", stock_share * 100.0);
+        let stock_row = Rect::new(x + 4.0, y + 115.0, W - 8.0, 22.0);
+        let hovered = stock_row.contains(Vec2::from(mouse_position()));
+        if hovered {
+            draw_rectangle(stock_row.x, stock_row.y, stock_row.w, stock_row.h, Color::new(1.0, 1.0, 1.0, 0.1));
+        }
+        row(&text, "", y + 130.0, STOCK_COLOR);
+        let text_w = measure_text(&text, None, 18, 1.0).width;
+        draw_text("(?)", x + 10.0 + text_w + 6.0, y + 130.0, 16.0, Color::new(0.45, 0.7, 1.0, 1.0));
+        if hovered {
+            let tip = format!(
+                "Equipment kept in reserve, as a share of your\n\
+                 army's full strength.\n\
+                 \n\
+                 When a division loses strength, it is refilled\n\
+                 from the stockpile at once, up to {:.0} strength\n\
+                 per hour. New guns only cover what the\n\
+                 stockpile can't.\n\
+                 It fills up from the Reinforce share once no\n\
+                 division needs reinforcing.\n\
+                 Lowering it keeps what is already stockpiled;\n\
+                 the extra is not put into training.",
+                production::STOCKPILE_DRAW_PER_HOUR,
+            );
+            ui.tooltip(&tip, stock_row);
+        }
+        let track = stock_share / max;
+        let new_track = ui.split_slider(
+            "stockpile",
+            Rect::new(x + 14.0, y + 140.0, W - 28.0, 6.0),
+            track,
+            STOCK_COLOR,
+            Color::new(0.0, 0.0, 0.0, 0.7),
+        );
+        if new_track != track {
+            let new_share = (new_track * max * 100.0).round() / 100.0;
+            if new_share != stock_share {
+                commands.push(Command::SetStockpileShare(new_share));
+            }
+        }
+        let stock = production.stockpile(player);
+        let target = production.stockpile_target(player, units);
+        row("Stockpiled", &format!("{stock:.0} / {target:.0}"), y + 168.0, LIGHTGRAY);
+        let fraction = if target > 0.0 { (stock / target).min(1.0) } else { 0.0 };
+        let bar = Rect::new(x + 10.0, y + 176.0, W - 20.0, 6.0);
+        draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
+        draw_rectangle(bar.x, bar.y, bar.w * fraction, bar.h, STOCK_COLOR);
     }
 
     // Logistics: how far the army is from full strength, and how long
     // until it is.
     if *open == Some(InfoBox::Logistics) {
-        const H_ARMY: f32 = 48.0 + GRAPH_H + 26.0;
+        const H_ARMY: f32 = 50.0 + GRAPH_H + 26.0 + 34.0 + STOCK_GRAPH_H + 26.0;
         ui.panel(Rect::new(x, y, W, H_ARMY));
         let (have, full) = units.army_strength(player);
         let (text, color) = match production.hours_to_full(player, units) {
@@ -1090,7 +1178,20 @@ fn draw_production(
         draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
         draw_rectangle(bar.x, bar.y, bar.w * percent, bar.h, green);
         let graph = Rect::new(x + 10.0, y + 50.0, W - 20.0, GRAPH_H);
-        draw_strength_graph(graph, history, green);
+        draw_history_graph(graph, &history.days, 1.0, 0.1, green);
+
+        // The stockpile: how much, against its target, and over time.
+        let y = y + 50.0 + GRAPH_H + 26.0;
+        let stock = production.stockpile(player);
+        let target = production.stockpile_target(player, units);
+        let share = if full > 0.0 { stock / full } else { 0.0 };
+        let text = format!("{stock:.0} / {target:.0} ({:.1}% of army)", share * 100.0);
+        row("Stockpile", &text, y + 24.0, STOCK_COLOR);
+        // Up to the largest target, or higher if it holds more than that.
+        let peak = history.stockpile.iter().copied().fold(share, f32::max);
+        let top = (peak.max(production::MAX_STOCKPILE_SHARE) / 0.05).ceil() * 0.05;
+        let graph = Rect::new(x + 10.0, y + 34.0, W - 20.0, STOCK_GRAPH_H);
+        draw_history_graph(graph, &history.stockpile, top, 0.05, STOCK_COLOR);
     }
 
     // Train units: the next division.

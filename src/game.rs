@@ -55,6 +55,8 @@ pub enum Command {
     Slower,
     /// Set the speed directly (1..=`clock::SPEEDS`).
     SetSpeed(u8),
+    /// Share of the army's full strength to keep in the stockpile.
+    SetStockpileShare(f32),
 }
 
 impl Command {
@@ -156,6 +158,9 @@ impl Game {
                 if share.is_finite() {
                     self.production.set_factory_share(country, share);
                 }
+            }
+            Command::SetStockpileShare(share) => {
+                self.production.set_stockpile_share(country, share);
             }
             Command::SetDeployStrength(share) => {
                 if share.is_finite() {

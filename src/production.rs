@@ -62,6 +62,13 @@ fn signed_noise(key: u64, salt: u64) -> f32 {
     (z >> 40) as f32 / (1u64 << 23) as f32 - 1.0
 }
 
+/// Most of the army's full strength a country may keep in its stockpile.
+pub const MAX_STOCKPILE_SHARE: f32 = 0.2;
+/// Stockpile share a country starts with.
+pub const DEFAULT_STOCKPILE_SHARE: f32 = 0.02;
+/// Strength per hour each damaged division can draw from the stockpile.
+pub const STOCKPILE_DRAW_PER_HOUR: f32 = 2.0;
+
 /// Chance a new factory goes to a city (when the country has both
 /// cities and other land).
 pub const URBAN_FACTORY_CHANCE: f32 = 0.8;
@@ -111,6 +118,13 @@ pub struct Production {
     /// State of the random numbers placing factories.
     #[serde(default)]
     rng: u64,
+    /// Equipment each country holds in reserve, in strength points.
+    #[serde(default)]
+    stockpile: HashMap<CountryId, f32>,
+    /// Share of the army's full strength (`0..=MAX_STOCKPILE_SHARE`) each
+    /// country keeps its stockpile topped up to.
+    #[serde(default)]
+    stockpile_share: HashMap<CountryId, f32>,
 }
 
 impl Production {
@@ -132,6 +146,8 @@ impl Production {
             factory_industry: Vec::new(),
             rng: 0,
             factory_progress: HashMap::new(),
+            stockpile: HashMap::new(),
+            stockpile_share: HashMap::new(),
         }
     }
 
@@ -286,6 +302,41 @@ impl Production {
         self.reinforce_share.insert(country, share.clamp(0.0, 1.0));
     }
 
+    /// Equipment `country` holds in reserve, in strength points.
+    pub fn stockpile(&self, country: CountryId) -> f32 {
+        self.stockpile.get(&country).copied().unwrap_or(0.0)
+    }
+
+    /// Share of the army's full strength `country` stockpiles.
+    pub fn stockpile_share(&self, country: CountryId) -> f32 {
+        self.stockpile_share
+            .get(&country)
+            .copied()
+            .unwrap_or(DEFAULT_STOCKPILE_SHARE)
+    }
+
+    pub fn set_stockpile_share(&mut self, country: CountryId, share: f32) {
+        self.stockpile_share
+            .insert(country, share.clamp(0.0, MAX_STOCKPILE_SHARE));
+    }
+
+    /// What `country` tops its stockpile up to, in strength points.
+    pub fn stockpile_target(&self, country: CountryId, units: &Units) -> f32 {
+        let (_, full) = units.army_strength(country);
+        full * self.stockpile_share(country)
+    }
+
+    /// Guns per day `country` spends on reinforcing, filling the
+    /// stockpile and training, at the current shares and state.
+    pub fn gun_use(&self, country: CountryId, units: &Units) -> (f32, f32, f32) {
+        let guns = self.guns(country);
+        let budget = guns * self.reinforce_share(country);
+        let reinforcing = if units.has_damaged(country) { budget } else { 0.0 };
+        let room = self.stockpile_target(country, units) > self.stockpile(country);
+        let stockpiling = if room { budget - reinforcing } else { 0.0 };
+        (reinforcing, stockpiling, guns - reinforcing - stockpiling)
+    }
+
     /// Share of full strength `country`'s new divisions are deployed at.
     pub fn deploy_strength(&self, country: CountryId) -> f32 {
         self.deploy_strength
@@ -341,10 +392,7 @@ impl Production {
     /// Hours until the next division is done at the current rate:
     /// training gets everything if no division needs reinforcing.
     pub fn hours_to_next(&self, country: CountryId, units: &Units) -> Option<f32> {
-        let mut per_hour = self.guns(country) / 24.0;
-        if units.has_damaged(country) {
-            per_hour *= 1.0 - self.reinforce_share(country);
-        }
+        let per_hour = self.gun_use(country, units).2 / 24.0;
         let left = (self.division_cost(country) - self.progress(country)).max(0.0);
         (per_hour > 0.0).then(|| left / per_hour)
     }
@@ -357,8 +405,15 @@ impl Production {
         if missing == 0.0 {
             return Some(0.0);
         }
+        // The stockpile covers what it can, quickly; guns the rest.
+        let stock = self.stockpile(country);
+        let draw = units.damaged_count(country) as f32 * STOCKPILE_DRAW_PER_HOUR;
+        let from_stock = missing.min(stock);
         let per_hour = self.guns(country) / 24.0 * self.reinforce_share(country);
-        (per_hour > 0.0).then(|| missing * STRENGTH_COST / per_hour)
+        if from_stock >= missing {
+            return Some(missing / draw.max(f32::EPSILON));
+        }
+        (per_hour > 0.0).then(|| (missing - from_stock) * STRENGTH_COST / per_hour)
     }
 
     /// One hour of production for every country.
@@ -392,12 +447,31 @@ impl Production {
             if per_hour <= 0.0 {
                 continue;
             }
+            // The stockpile refills damaged divisions first, quickly.
+            let stock = self.stockpile.get(&id).copied().unwrap_or(0.0);
+            if stock > 0.0 && units.has_damaged(id) {
+                let draw = stock.min(units.damaged_count(id) as f32 * STOCKPILE_DRAW_PER_HOUR);
+                let drawn = units.reinforce(id, draw);
+                self.stockpile.insert(id, stock - drawn);
+            }
+            // Then the reinforce share: what damaged divisions still need,
+            // then topping up the stockpile; the rest goes to training.
+            // Above its target the stockpile is just kept, not spent on
+            // training.
             let budget = per_hour * self.reinforce_share(id);
-            let used = if budget > 0.0 && units.has_damaged(id) {
+            let mut used = if budget > 0.0 && units.has_damaged(id) {
                 units.reinforce(id, budget / STRENGTH_COST) * STRENGTH_COST
             } else {
                 0.0
             };
+            let target = self.stockpile_target(id, units);
+            let stock = self.stockpile.get(&id).copied().unwrap_or(0.0);
+            let room = (target - stock).max(0.0);
+            let added = ((budget - used) / STRENGTH_COST).min(room);
+            if added > 0.0 {
+                self.stockpile.insert(id, stock + added);
+                used += added * STRENGTH_COST;
+            }
 
             let strength = self.deploy_strength(id);
             let cost = self.division_cost(id);
@@ -585,6 +659,8 @@ puppp
         let mut units = Units::default();
         units.add(a, HexCoord::new(0, 0));
         p.set_reinforce_share(a, 1.0);
+        // No stockpile to fill either.
+        p.set_stockpile_share(a, 0.0);
         p.tick(&map, &mut units);
         assert!((p.progress(a) - p.guns(a) / 24.0).abs() < 1e-3);
     }
@@ -671,6 +747,46 @@ puppp
         assert!((hours - 50.0 * STRENGTH_COST / per_hour).abs() < 1e-2);
         p.set_reinforce_share(a, 0.0);
         assert_eq!(p.hours_to_full(a, &units), None);
+    }
+
+    #[test]
+    fn stockpile_fills_then_refills_divisions() {
+        let (map, a, _) = setup();
+        let mut p = Production::new(&map);
+        let mut units = Units::default();
+        let id = units.add(a, HexCoord::new(0, 0));
+        p.set_stockpile_share(a, 0.5);
+        assert_eq!(p.stockpile_share(a), MAX_STOCKPILE_SHARE, "capped");
+        p.set_stockpile_share(a, 0.1);
+        // All guns to reinforcing, so no new divisions move the target.
+        p.set_reinforce_share(a, 1.0);
+        // At full strength the reinforce share tops up the stockpile...
+        for _ in 0..24 * 400 {
+            p.tick(&map, &mut units);
+        }
+        let target = p.stockpile_target(a, &units);
+        assert!((p.stockpile(a) - target).abs() < 1e-3, "{} vs {target}", p.stockpile(a));
+        // ...which then refills a damaged division at once.
+        units.damage_for_test(id, 1.0);
+        p.tick(&map, &mut units);
+        assert_eq!(units.get(id).unwrap().strength, MAX_STRENGTH);
+        assert!(p.stockpile(a) < target);
+    }
+
+    #[test]
+    fn a_lowered_stockpile_target_keeps_the_stockpile() {
+        let (map, a, _) = setup();
+        let mut p = Production::new(&map);
+        let mut units = Units::default();
+        units.add(a, HexCoord::new(0, 0));
+        p.stockpile.insert(a, 50.0);
+        p.set_stockpile_share(a, 0.05);
+        let progress = p.progress(a);
+        p.tick(&map, &mut units);
+        assert_eq!(p.stockpile(a), 50.0, "not spent elsewhere");
+        // Nothing to stockpile or reinforce: all guns train.
+        let gained = p.progress(a) - progress;
+        assert!((gained - p.guns(a) / 24.0).abs() < 1e-3);
     }
 
     #[test]

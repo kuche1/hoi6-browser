@@ -326,6 +326,14 @@ impl Units {
             .fold((0.0, 0.0), |(have, full), d| (have + d.strength, full + MAX_STRENGTH))
     }
 
+    /// How many of `country`'s divisions are below full strength.
+    pub fn damaged_count(&self, country: CountryId) -> usize {
+        self.divisions
+            .iter()
+            .filter(|d| d.owner == country && d.strength > 0.0 && d.strength < MAX_STRENGTH)
+            .count()
+    }
+
     /// Spreads `points` of strength evenly over `country`'s damaged
     /// divisions, never above full strength. Returns the points used.
     pub fn reinforce(&mut self, country: CountryId, points: f32) -> f32 {
