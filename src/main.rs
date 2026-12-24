@@ -5,7 +5,7 @@ mod ui;
 use macroquad::prelude::*;
 
 use hoi6_browser::camera::Camera;
-use hoi6_browser::clock::Clock;
+use hoi6_browser::clock::{self, Clock};
 use hoi6_browser::diplomacy::{Diplomacy, WAR_DELAY_HOURS};
 use hoi6_browser::game::{Command, Game};
 use hoi6_browser::hex::HexCoord;
@@ -284,7 +284,7 @@ async fn main() {
                 _ => ("F", "to hold the border with"),
             };
             let hint = format!("Click a country {verb}  ({key}: all enemies)");
-            draw_tooltip(&hint, Rect::new(mouse.x + 16.0, mouse.y + 8.0, 0.0, 16.0));
+            ui.tooltip(&hint, Rect::new(mouse.x + 16.0, mouse.y + 8.0, 0.0, 16.0));
         }
         draw_info(&mut ui, &game, &session, &phase, selected);
         if let Some(player) = player {
@@ -378,6 +378,7 @@ async fn main() {
             selection.retain(|id| game.units.get(id).is_some());
         }
 
+        ui.end_frame();
         next_frame().await;
     }
 }
@@ -662,25 +663,10 @@ fn draw_selection_panel(
             clicked = Some(click);
         }
         if rect.contains(mouse) {
-            draw_tooltip(tip, rect);
+            ui.tooltip(tip, rect);
         }
     }
     clicked
-}
-
-/// A small label next to `anchor`: above it in the bottom half of the
-/// screen, below it in the top half, kept inside the screen sideways.
-fn draw_tooltip(text: &str, anchor: Rect) {
-    let w = measure_text(text, None, 18, 1.0).width + 16.0;
-    let x = anchor.x.min(screen_width() - w - 4.0).max(0.0);
-    let y = if anchor.y > screen_height() / 2.0 {
-        anchor.y - 30.0
-    } else {
-        anchor.bottom() + 4.0
-    };
-    draw_rectangle(x, y, w, 26.0, Color::new(0.08, 0.08, 0.08, 0.95));
-    draw_rectangle_lines(x, y, w, 26.0, 1.0, LIGHTGRAY);
-    draw_text(text, x + 8.0, y + 18.0, 18.0, WHITE);
 }
 
 /// Top-right panels under the clock: industry and where it goes (the
@@ -1105,41 +1091,52 @@ fn draw_clock(ui: &mut Ui, clock: &Clock, controls: bool) -> Vec<Command> {
     ui.panel(Rect::new(x, 0.0, W, 86.0));
     draw_text(&clock.date.to_string(), x + 10.0, 26.0, 24.0, WHITE);
 
-    // Fixed positions, so pausing doesn't shift the speed text.
-    let speed = format!("Speed {}  {}", clock.speed, ">".repeat(clock.speed.into()));
-    let color = if clock.paused { ORANGE } else { GREEN };
-    draw_text(&speed, x + 10.0, 52.0, 20.0, color);
     if clock.paused {
-        draw_text("PAUSED", x + 160.0, 52.0, 20.0, ORANGE);
+        draw_text("PAUSED", x + W - 74.0, 26.0, 20.0, ORANGE);
     }
-    // How fast time runs, in real seconds per game day.
-    let rate = format!("1 day = {} s", trim_number(clock.seconds_per_day()));
-    draw_text(&rate, x + 10.0, 76.0, 18.0, LIGHTGRAY);
     let mut commands = Vec::new();
-    if controls {
-        let y = 34.0;
-        let bx = x + W - 130.0;
-        let pause = if clock.paused {
-            (">", "Unpause (Space)")
-        } else {
-            ("||", "Pause (Space)")
-        };
-        let buttons = [
-            (Rect::new(bx, y, 32.0, 26.0), "-", "Slower (-)", Command::Slower),
-            (Rect::new(bx + 38.0, y, 44.0, 26.0), pause.0, pause.1, Command::TogglePause),
-            (Rect::new(bx + 88.0, y, 32.0, 26.0), "+", "Faster (+)", Command::Faster),
-        ];
-        let mouse = Vec2::from(mouse_position());
-        for (rect, label, tip, command) in buttons {
-            if ui.button(rect, label) {
-                commands.push(command);
-            }
-            if rect.contains(mouse) {
-                draw_tooltip(tip, rect);
-            }
-        }
+    // Pause, then a button per speed; hovering one shows how fast it runs.
+    let y = 42.0;
+    let mouse = Vec2::from(mouse_position());
+    let pause = Rect::new(x + 10.0, y, 52.0, 32.0);
+    let (label, tip) = if clock.paused {
+        (">", "Unpause (Space)")
     } else {
-        draw_text("Host sets speed", x + W - 124.0, 76.0, 16.0, GRAY);
+        ("||", "Pause (Space)")
+    };
+    if controls {
+        if ui.button(pause, label) {
+            commands.push(Command::TogglePause);
+        }
+        if pause.contains(mouse) {
+            ui.tooltip(tip, pause);
+        }
+    }
+    let (bw, gap) = (44.0, 6.0);
+    for speed in 1..=clock::SPEEDS {
+        let rect = Rect::new(
+            pause.right() + gap + f32::from(speed - 1) * (bw + gap),
+            y,
+            bw,
+            32.0,
+        );
+        let on = speed == clock.speed;
+        let label = speed.to_string();
+        if controls && ui.toggle_button(rect, &label, on) {
+            commands.push(Command::SetSpeed(speed));
+        }
+        if !controls && on {
+            draw_text(&format!("Speed {speed}"), x + 10.0, y + 22.0, 20.0, GREEN);
+        }
+        if controls && rect.contains(mouse) {
+            let secs = trim_number(clock::seconds_per_day_at(speed));
+            ui.tooltip(&format!("1 day = {secs} s (+/-)"), rect);
+        }
+    }
+    if !controls {
+        let secs = trim_number(clock.seconds_per_day());
+        draw_text(&format!("1 day = {secs} s"), x + 110.0, y + 22.0, 18.0, LIGHTGRAY);
+        draw_text("Host sets speed", x + W - 124.0, y + 22.0, 16.0, GRAY);
     }
     commands
 }

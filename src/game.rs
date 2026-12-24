@@ -46,12 +46,17 @@ pub enum Command {
     TogglePause,
     Faster,
     Slower,
+    /// Set the speed directly (1..=`clock::SPEEDS`).
+    SetSpeed(u8),
 }
 
 impl Command {
     /// Pause and speed: in multiplayer only the host may use these.
     pub fn is_clock(&self) -> bool {
-        matches!(self, Self::TogglePause | Self::Faster | Self::Slower)
+        matches!(
+            self,
+            Self::TogglePause | Self::Faster | Self::Slower | Self::SetSpeed(_)
+        )
     }
 }
 
@@ -138,6 +143,7 @@ impl Game {
             Command::TogglePause => self.clock.toggle_pause(),
             Command::Faster => self.clock.faster(),
             Command::Slower => self.clock.slower(),
+            Command::SetSpeed(speed) => self.clock.set_speed(speed),
         }
     }
 

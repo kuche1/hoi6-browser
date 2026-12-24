@@ -9,6 +9,7 @@ use macroquad::prelude::*;
 pub const PANEL_COLOR: Color = Color::new(0.0, 0.0, 0.0, 0.63);
 const BUTTON_COLOR: Color = Color::new(0.22, 0.32, 0.22, 1.0);
 const BUTTON_HOVER_COLOR: Color = Color::new(0.3, 0.45, 0.3, 1.0);
+const BUTTON_ON_COLOR: Color = Color::new(0.45, 0.6, 0.3, 1.0);
 
 /// Text sizes the game draws with; see [`preload_font`].
 const TEXT_SIZES: [u16; 7] = [16, 18, 20, 22, 24, 26, 30];
@@ -32,12 +33,28 @@ pub struct Ui {
     /// The slider being dragged, by id; it keeps following the mouse
     /// until the button is released, even outside its track.
     dragging: Option<&'static str>,
+    /// Tooltip to draw over everything at the end of the frame.
+    tooltip: Option<(String, Rect)>,
 }
 
 impl Ui {
     /// Call once per frame, before any input handling.
     pub fn begin_frame(&mut self) {
         self.last_frame_areas = std::mem::take(&mut self.areas);
+        self.tooltip = None;
+    }
+
+    /// Call once per frame, after everything else is drawn: draws the
+    /// tooltip on top.
+    pub fn end_frame(&mut self) {
+        if let Some((text, anchor)) = self.tooltip.take() {
+            draw_tooltip(&text, anchor);
+        }
+    }
+
+    /// Shows `text` next to `anchor` this frame, on top of all UI.
+    pub fn tooltip(&mut self, text: &str, anchor: Rect) {
+        self.tooltip = Some((text.to_owned(), anchor));
     }
 
     /// Whether the mouse is over UI drawn last frame.
@@ -54,20 +71,29 @@ impl Ui {
 
     /// Draws a button and returns whether it was clicked this frame.
     pub fn button(&mut self, rect: Rect, label: &str) -> bool {
+        self.toggle_button(rect, label, false)
+    }
+
+    /// A button that shows whether it is `on` (e.g. the current choice
+    /// among several); returns whether it was clicked this frame.
+    pub fn toggle_button(&mut self, rect: Rect, label: &str, on: bool) -> bool {
         let hovered = rect.contains(Vec2::from(mouse_position()));
-        let color = if hovered {
+        let color = if on {
+            BUTTON_ON_COLOR
+        } else if hovered {
             BUTTON_HOVER_COLOR
         } else {
             BUTTON_COLOR
         };
         draw_rectangle(rect.x, rect.y, rect.w, rect.h, color);
-        draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, 1.0, LIGHTGRAY);
+        let (border, width) = if on { (YELLOW, 2.0) } else { (LIGHTGRAY, 1.0) };
+        draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, width, border);
         let size = 22;
         let dims = measure_text(label, None, size, 1.0);
         draw_text(
             label,
             rect.x + (rect.w - dims.width) / 2.0,
-            rect.y + (rect.h + dims.offset_y) / 2.0 - 2.0,
+            rect.y + (rect.h + dims.offset_y) / 2.0,
             f32::from(size),
             WHITE,
         );
@@ -143,4 +169,19 @@ impl Ui {
         self.areas.push(rect);
         hovered && is_mouse_button_pressed(MouseButton::Left)
     }
+}
+
+/// A small label next to `anchor`: above it in the bottom half of the
+/// screen, below it in the top half, kept inside the screen sideways.
+fn draw_tooltip(text: &str, anchor: Rect) {
+    let w = measure_text(text, None, 18, 1.0).width + 16.0;
+    let x = anchor.x.min(screen_width() - w - 4.0).max(0.0);
+    let y = if anchor.y > screen_height() / 2.0 {
+        anchor.y - 30.0
+    } else {
+        anchor.bottom() + 4.0
+    };
+    draw_rectangle(x, y, w, 26.0, Color::new(0.08, 0.08, 0.08, 0.95));
+    draw_rectangle_lines(x, y, w, 26.0, 1.0, LIGHTGRAY);
+    draw_text(text, x + 8.0, y + 18.0, 18.0, WHITE);
 }

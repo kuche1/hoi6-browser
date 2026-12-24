@@ -7,6 +7,14 @@ use serde::{Deserialize, Serialize};
 /// In-game hours that pass per real second, for speeds 1 to 6.
 const HOURS_PER_SECOND: [f32; 6] = [4.0, 8.0, 16.0, 32.0, 96.0, 240.0];
 
+/// How many speeds there are.
+pub const SPEEDS: u8 = HOURS_PER_SECOND.len() as u8;
+
+/// Real seconds one game day takes at `speed` (1..=SPEEDS).
+pub fn seconds_per_day_at(speed: u8) -> f32 {
+    24.0 / HOURS_PER_SECOND[usize::from(speed.clamp(1, SPEEDS) - 1)]
+}
+
 /// Never run more ticks than this in one frame, so a long frame
 /// (e.g. a background tab) doesn't freeze the game catching up.
 const MAX_TICKS_PER_FRAME: u32 = 48;
@@ -109,7 +117,7 @@ impl fmt::Display for Date {
 #[derive(Serialize, Deserialize)]
 pub struct Clock {
     pub date: Date,
-    /// 1..=5
+    /// 1..=SPEEDS
     pub speed: u8,
     pub paused: bool,
     /// Fraction of an hour accumulated but not yet ticked.
@@ -142,6 +150,10 @@ impl Clock {
 
     pub fn faster(&mut self) {
         self.speed = (self.speed + 1).min(HOURS_PER_SECOND.len() as u8);
+    }
+
+    pub fn set_speed(&mut self, speed: u8) {
+        self.speed = speed.clamp(1, SPEEDS);
     }
 
     pub fn slower(&mut self) {
