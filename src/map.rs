@@ -484,12 +484,12 @@ impl Map {
 
         // Numbers only when hexes are big enough to hold them.
         if size >= 9.0 {
-            let font = (size * 1.5).min(30.0);
+            let font = crate::text::size_at_most(size * 1.5);
             for (pos, n) in counts {
                 let text = n.to_string();
-                let dims = measure_text(&text, None, font as u16, 1.0);
+                let dims = measure_text(&text, None, font, 1.0);
                 let (x, y) = (pos.x - dims.width / 2.0, pos.y + dims.offset_y / 2.0);
-                draw_text(&text, x, y, font, BLACK);
+                draw_text(&text, x, y, f32::from(font), BLACK);
             }
         }
 

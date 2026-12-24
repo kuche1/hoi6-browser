@@ -13,7 +13,7 @@ use hoi6_browser::map::{self, CountryId, HEX_SIZE, Map, MapMode};
 use hoi6_browser::production::{self, Production};
 use hoi6_browser::protocol::{self, ClientMsg, ServerMsg, You};
 use hoi6_browser::scenario::SCENARIOS;
-use hoi6_browser::units::{DivisionId, Front, Units};
+use hoi6_browser::units::{self, DivisionId, Front, Units};
 use net::NetState;
 use selection::Selection;
 use ui::Ui;
@@ -220,12 +220,20 @@ async fn main() {
                 .take()
                 .is_some_and(|p| p.distance(mouse) < DRAG_THRESHOLD);
             if let Some(target) = hovered.filter(|_| was_click && !ids.is_empty()) {
-                // Shift adds a waypoint after the current route.
-                commands.push(Command::Move {
-                    ids: ids.clone(),
-                    target,
-                    append: shift_down(),
-                });
+                if ctrl_down() {
+                    // Ctrl: attack the province next to them, staying put.
+                    commands.push(Command::Attack {
+                        ids: ids.clone(),
+                        target,
+                    });
+                } else {
+                    // Shift adds a waypoint after the current route.
+                    commands.push(Command::Move {
+                        ids: ids.clone(),
+                        target,
+                        append: shift_down(),
+                    });
+                }
             }
         }
         // Debug: ` (backtick) goes back to the country picker to play as
@@ -478,17 +486,32 @@ fn draw_info(
 
 /// Bottom-right panel about the selected province: terrain and owner.
 fn draw_province_panel(ui: &mut Ui, map: &Map, p: &map::Province, factories: u32) {
-    const W: f32 = 260.0;
-    const H: f32 = 66.0;
-    let (x, y) = (screen_width() - W, screen_height() - H);
-    ui.panel(Rect::new(x, y, W, H));
-    draw_text(p.terrain.name(), x + 10.0, y + 26.0, 22.0, WHITE);
+    const W: f32 = 300.0;
+    // What the terrain does to divisions: how long entering takes, and
+    // how much damage defenders here take (only if not the usual).
+    let mut effects: Vec<(String, Color)> = Vec::new();
+    match units::move_hours(p.terrain) {
+        Some(hours) => effects.push((format!("Movement: {hours} h to enter"), LIGHTGRAY)),
+        None => effects.push(("Impassable".to_owned(), LIGHTGRAY)),
+    }
     if factories > 0 {
         let plural = if factories == 1 { "y" } else { "ies" };
-        let text = format!("{factories} factor{plural}");
-        let w = measure_text(&text, None, 18, 1.0).width;
-        draw_text(&text, x + W - 10.0 - w, y + 26.0, 18.0, Color::new(0.45, 0.7, 1.0, 1.0));
+        let each = production::FACTORY_INDUSTRY;
+        let text = format!("{factories} factor{plural}: +{each:.0} industry/day each");
+        effects.push((text, Color::new(0.45, 0.7, 1.0, 1.0)));
     }
+    let defense = units::terrain_defense(p.terrain);
+    if defense != 1.0 && units::move_hours(p.terrain).is_some() {
+        let text = format!("Defenders take {:.0}% damage", defense * 100.0);
+        effects.push((text, Color::new(0.3, 0.85, 0.3, 1.0)));
+    }
+    let h = 66.0 + effects.len() as f32 * 22.0;
+    let (x, y) = (screen_width() - W, screen_height() - h);
+    ui.panel(Rect::new(x, y, W, h));
+    for (i, (text, color)) in effects.iter().enumerate() {
+        draw_text(text, x + 10.0, y + 76.0 + i as f32 * 22.0, 18.0, *color);
+    }
+    draw_text(p.terrain.name(), x + 10.0, y + 26.0, 22.0, WHITE);
     match p.owner {
         Some(id) => {
             let c = map.country(id);
@@ -572,6 +595,10 @@ fn shift_down() -> bool {
     is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift)
 }
 
+fn ctrl_down() -> bool {
+    is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl)
+}
+
 /// What was clicked in the selection panel.
 enum SelectionClick {
     /// A division's row.
@@ -618,9 +645,9 @@ fn draw_selection_panel(
     let plural = if total == 1 { "" } else { "s" };
     let title = format!("{n} of {total} division{plural} selected");
     draw_text(&title, 10.0, y + 26.0, 22.0, WHITE);
-    let hint = "R-click: move  Shift: add stop";
-    let hint_w = measure_text(hint, None, 16, 1.0).width;
-    draw_text(hint, W - 10.0 - hint_w, y + 24.0, 16.0, GRAY);
+    let hint = "R-click: move, +Shift stop, +Ctrl attack";
+    let hint_w = measure_text(hint, None, 14, 1.0).width;
+    draw_text(hint, W - 8.0 - hint_w, y + 24.0, 14.0, GRAY);
 
     let mut clicked = None;
     let mut row_y = y + 36.0;
@@ -639,13 +666,13 @@ fn draw_selection_panel(
             let hours = d.hours_to_arrive(map);
             format!("Moving {}d {}h", hours / 24, hours % 24)
         };
-        let org = format!("Org {:.0}", d.org);
-        let strength = format!("Str {:.0}", d.strength);
+        let org = format!("Org {:.0}/{:.0}", d.org, units::MAX_ORG);
+        let strength = format!("Str {:.0}/{:.0}", d.strength, units::MAX_STRENGTH);
         let rect = Rect::new(6.0, row_y, W - 12.0, ROW_H);
         let w = rect.w;
         let columns = [
-            (w - 300.0, org.as_str()),
-            (w - 220.0, strength.as_str()),
+            (w - 345.0, org.as_str()),
+            (w - 245.0, strength.as_str()),
             (w - 140.0, orders.as_str()),
         ];
         if ui.row(rect, &d.name(), &columns, selection.is_selected(d.id)) {
@@ -868,6 +895,14 @@ fn draw_country_panel(
         provinces.push_str("   played by a person");
     }
     draw_text(&provinces, x + 16.0, y + 64.0, 18.0, LIGHTGRAY);
+    // Factories: an estimate (see `Production::factory_estimate`).
+    let date = &game.clock.date;
+    let month = date.year * 12 + i32::from(date.month);
+    let estimate = game.production.factory_estimate(map, player, other, month);
+    let plural = if estimate == 1 { "y" } else { "ies" };
+    let text = format!("~{estimate} factor{plural} (estimate)");
+    let w = measure_text(&text, None, 18, 1.0).width;
+    draw_text(&text, x + W - 16.0 - w, y + 64.0, 18.0, Color::new(0.45, 0.7, 1.0, 1.0));
 
     // Who else this country fights; a war with the player is shown below.
     let red = Color::new(1.0, 0.4, 0.35, 1.0);

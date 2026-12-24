@@ -33,7 +33,7 @@ const ORG_REGEN: f32 = 0.5;
 const CAPTURE_SHARE: f32 = 0.5;
 
 /// Multiplier on damage dealt to defenders in this terrain.
-fn terrain_defense(terrain: Terrain) -> f32 {
+pub fn terrain_defense(terrain: Terrain) -> f32 {
     match terrain {
         Terrain::Sea | Terrain::Shallows | Terrain::Plains | Terrain::Desert => 1.0,
         Terrain::Forest => 0.8,
@@ -104,6 +104,10 @@ pub struct Division {
     /// is only held, never attacked across.
     #[serde(default)]
     pub front_against: Option<CountryId>,
+    /// Attacking `path[0]` without moving in: once nobody is left to
+    /// fight there, the division stays where it is.
+    #[serde(default)]
+    pub attack_only: bool,
     /// Broken and falling back to `path[0]` at normal speed. A retreating
     /// division can't be attacked and takes no orders; it is lost only if
     /// the enemy captures the province it falls back to first.
@@ -185,6 +189,7 @@ impl Units {
             strength: strength.clamp(0.0, MAX_STRENGTH),
             front: Front::Hold,
             front_against: None,
+            attack_only: false,
             retreating: false,
         });
         id
@@ -232,6 +237,29 @@ impl Units {
             d.progress = 0;
         }
         d.path = path;
+        d.attack_only = false;
+        true
+    }
+
+    /// Orders a division to attack the neighbouring province `target`
+    /// without moving in afterwards. Only possible if enemies are there.
+    pub fn order_attack(&mut self, diplomacy: &Diplomacy, id: DivisionId, target: HexCoord) -> bool {
+        let Some(i) = self.divisions.iter().position(|d| d.id == id && !d.retreating) else {
+            return false;
+        };
+        let (owner, pos) = (self.divisions[i].owner, self.divisions[i].pos);
+        let enemies_there = self.divisions.iter().any(|e| {
+            e.pos == target && e.strength > 0.0 && !e.retreating && diplomacy.at_war(owner, e.owner)
+        });
+        if !pos.neighbors().contains(&target) || !enemies_there {
+            return false;
+        }
+        let d = &mut self.divisions[i];
+        if d.path.first() != Some(&target) {
+            d.progress = 0;
+        }
+        d.path = vec![target];
+        d.attack_only = true;
         true
     }
 
@@ -258,6 +286,7 @@ impl Units {
         {
             d.path.clear();
             d.progress = 0;
+            d.attack_only = false;
         }
     }
 
@@ -397,6 +426,7 @@ impl Units {
             return false;
         };
         d.path.extend(more);
+        d.attack_only = false;
         true
     }
 
@@ -514,6 +544,7 @@ impl Units {
                 let d = &mut self.divisions[i];
                 d.path.clear();
                 d.progress = 0;
+                d.attack_only = false;
             } else {
                 match self.retreat_target(map, diplomacy, i) {
                     Some(to) => {
@@ -548,6 +579,15 @@ impl Units {
                 continue;
             };
             let (owner, retreating) = (self.divisions[i].owner, self.divisions[i].retreating);
+            // Attacking without moving in, and nobody is left to fight:
+            // the attack is over and the division stays.
+            if self.divisions[i].attack_only && !retreating {
+                let d = &mut self.divisions[i];
+                d.path.clear();
+                d.progress = 0;
+                d.attack_only = false;
+                continue;
+            }
             if retreating {
                 // Cut off: the enemy captured the province it falls back to.
                 // The enemies there take its equipment.
@@ -1343,6 +1383,28 @@ pppp
         assert!(!d.retreating);
         assert_eq!(units.get(att).unwrap().pos, HexCoord::new(2, 0));
         assert_eq!(map.owner_at(HexCoord::new(2, 0)), Some(a));
+    }
+
+    #[test]
+    fn attack_without_moving_in() {
+        let (mut map, a, b, diplomacy) = front("pppp", "AAA AAA BBB BBB");
+        let mut units = Units::default();
+        let att = units.add(a, HexCoord::new(1, 0));
+        // Only next door, and only where there are enemies.
+        assert!(!units.order_attack(&diplomacy, att, HexCoord::new(2, 0)));
+        let def = units.add(b, HexCoord::new(2, 0));
+        assert!(!units.order_attack(&diplomacy, att, HexCoord::new(3, 0)));
+        assert!(units.order_attack(&diplomacy, att, HexCoord::new(2, 0)));
+
+        // The defender breaks as in an ordinary attack, but the attacker
+        // stays home and the province stays B's.
+        run(&mut units, &mut map, &diplomacy, 17);
+        assert!(units.get(def).unwrap().retreating);
+        run(&mut units, &mut map, &diplomacy, 30);
+        let d = units.get(att).unwrap();
+        assert_eq!(d.pos, HexCoord::new(1, 0));
+        assert!(d.path.is_empty() && !d.attack_only);
+        assert_eq!(map.owner_at(HexCoord::new(2, 0)), Some(b));
     }
 
     #[test]

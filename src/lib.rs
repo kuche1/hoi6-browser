@@ -12,4 +12,5 @@ pub mod map;
 pub mod production;
 pub mod protocol;
 pub mod scenario;
+pub mod text;
 pub mod units;

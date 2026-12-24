@@ -24,6 +24,11 @@ pub enum Command {
         target: HexCoord,
         append: bool,
     },
+    /// Attack the neighbouring province `target` without moving in.
+    Attack {
+        ids: Vec<DivisionId>,
+        target: HexCoord,
+    },
     /// Stop and stay, off the front.
     Halt {
         ids: Vec<DivisionId>,
@@ -112,6 +117,13 @@ impl Game {
                     } else {
                         self.units
                             .order_move(&self.map, &self.diplomacy, id, target);
+                    }
+                }
+            }
+            Command::Attack { ids, target } => {
+                for id in self.own(country, ids) {
+                    if self.units.order_attack(&self.diplomacy, id, target) {
+                        self.units.set_front(id, Front::Off);
                     }
                 }
             }

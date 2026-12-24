@@ -11,8 +11,7 @@ const BUTTON_COLOR: Color = Color::new(0.22, 0.32, 0.22, 1.0);
 const BUTTON_HOVER_COLOR: Color = Color::new(0.3, 0.45, 0.3, 1.0);
 const BUTTON_ON_COLOR: Color = Color::new(0.45, 0.6, 0.3, 1.0);
 
-/// Text sizes the game draws with; see [`preload_font`].
-const TEXT_SIZES: [u16; 7] = [16, 18, 20, 22, 24, 26, 30];
+use hoi6_browser::text::TEXT_SIZES;
 
 /// Renders every Latin-1 glyph at every text size up front. Otherwise the
 /// font atlas grows mid-frame the first time new text appears, which makes

@@ -47,6 +47,21 @@ fn rural_weight(terrain: Terrain) -> f32 {
 pub const FACTORY_COST: f32 = 1000.0;
 /// ...and the industry per day it adds.
 pub const FACTORY_INDUSTRY: f32 = 2.0;
+/// Factory estimates of other countries are off by up to this share of
+/// the real count...
+const ESTIMATE_SCALE_ERROR: f32 = 0.35;
+/// ...plus or minus up to this many factories.
+const ESTIMATE_OFFSET_ERROR: f32 = 2.0;
+
+/// A number in -1..1 that depends only on `key` and `salt` (SplitMix64).
+fn signed_noise(key: u64, salt: u64) -> f32 {
+    let mut z = key.wrapping_mul(31).wrapping_add(salt).wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (z >> 40) as f32 / (1u64 << 23) as f32 - 1.0
+}
+
 /// Chance a new factory goes to a city (when the country has both
 /// cities and other land).
 pub const URBAN_FACTORY_CHANCE: f32 = 0.8;
@@ -128,6 +143,28 @@ impl Production {
     /// Factories standing in the province at `coord`.
     pub fn factories_at(&self, coord: HexCoord) -> u32 {
         self.factories.get(&coord).copied().unwrap_or(0)
+    }
+
+    /// Factories standing on `country`'s land.
+    pub fn factory_count(&self, map: &Map, country: CountryId) -> u32 {
+        self.factories
+            .iter()
+            .filter(|&(&c, _)| map.owner_at(c) == Some(country))
+            .map(|(_, &n)| n)
+            .sum()
+    }
+
+    /// What `viewer` believes `target` has in factories: the real count
+    /// off by up to about a third, plus or minus two. The error depends
+    /// only on the two countries and `month` (any number that changes
+    /// once a game month), so looking again the same month shows the same
+    /// estimate and can't be averaged out.
+    pub fn factory_estimate(&self, map: &Map, viewer: CountryId, target: CountryId, month: i32) -> u32 {
+        let actual = self.factory_count(map, target) as f32;
+        let key = (viewer.index() as u64) << 40 | (target.index() as u64) << 20 | month as u32 as u64;
+        let scale = 1.0 + ESTIMATE_SCALE_ERROR * signed_noise(key, 1);
+        let offset = ESTIMATE_OFFSET_ERROR * signed_noise(key, 2);
+        (actual * scale + offset).round().max(0.0) as u32
     }
 
     /// Recomputes every country's industry from the land it holds now.
@@ -535,6 +572,20 @@ puppp
         }
         assert!((740..=860).contains(&in_city), "{in_city} in the city");
         assert!(elsewhere > 0);
+    }
+
+    #[test]
+    fn factory_estimates_are_stable_within_a_month() {
+        let (map, a, b) = setup();
+        let mut p = Production::new(&map);
+        p.factories.insert(HexCoord::new(4, 0), 20);
+        let first = p.factory_estimate(&map, a, b, 5);
+        assert_eq!(p.factory_estimate(&map, a, b, 5), first, "same month, same answer");
+        // Over many months they scatter around the truth, within bounds.
+        let estimates: Vec<u32> = (0..200).map(|m| p.factory_estimate(&map, a, b, m)).collect();
+        assert!(estimates.iter().all(|&e| (11..=29).contains(&e)), "{estimates:?}");
+        assert!(estimates.iter().any(|&e| e != 20));
+        assert!(estimates.iter().any(|&e| e < 18) && estimates.iter().any(|&e| e > 22));
     }
 
     #[test]
