@@ -82,6 +82,7 @@ async fn main() {
     // Set by F/G (or the panel's buttons): the next click on a country
     // puts the selected divisions on the front along its border.
     let mut picking_front: Option<Front> = None;
+    let mut strength_history = StrengthHistory::default();
 
     loop {
         ui.begin_frame();
@@ -364,7 +365,16 @@ async fn main() {
             }
             Phase::Playing { player } => {
                 commands.extend(draw_clock(&mut ui, &game.clock, controls_clock));
-                commands.extend(draw_production(&mut ui, &game.production, units, player));
+                let (have, full) = units.army_strength(player);
+                let percent = if full > 0.0 { have / full } else { 1.0 };
+                strength_history.record(player, &game.clock.date, percent);
+                commands.extend(draw_production(
+                    &mut ui,
+                    &game.production,
+                    units,
+                    player,
+                    &strength_history,
+                ));
             }
         }
         if let Session::Remote {
@@ -736,6 +746,73 @@ fn draw_selection_panel(
     clicked
 }
 
+/// Days of army strength the logistics graph shows.
+const HISTORY_DAYS: usize = 180;
+/// Height of the logistics graph.
+const GRAPH_H: f32 = 60.0;
+
+/// The player's army strength (0..=1) once a game day, for the
+/// logistics graph. Kept by the client, so it starts when the game is
+/// opened (or the player changes country).
+#[derive(Default)]
+struct StrengthHistory {
+    player: Option<CountryId>,
+    last_day: Option<(i32, u8, u8)>,
+    days: std::collections::VecDeque<f32>,
+}
+
+impl StrengthHistory {
+    fn record(&mut self, player: CountryId, date: &hoi6_browser::clock::Date, percent: f32) {
+        if self.player != Some(player) {
+            *self = Self {
+                player: Some(player),
+                ..Self::default()
+            };
+        }
+        let day = (date.year, date.month, date.day);
+        if self.last_day == Some(day) {
+            // Same day: keep the latest value.
+            if let Some(last) = self.days.back_mut() {
+                *last = percent;
+            }
+            return;
+        }
+        self.last_day = Some(day);
+        self.days.push_back(percent);
+        if self.days.len() > HISTORY_DAYS {
+            self.days.pop_front();
+        }
+    }
+}
+
+/// Army strength over the last days as a line, 0% at the bottom and
+/// 100% at the top, newest on the right. The percent labels sit in a
+/// gutter on the left, so the line never covers them.
+fn draw_strength_graph(rect: Rect, history: &StrengthHistory, color: Color) {
+    const GUTTER: f32 = 36.0;
+    let plot = Rect::new(rect.x + GUTTER, rect.y, rect.w - GUTTER, rect.h);
+    draw_rectangle(plot.x, plot.y, plot.w, plot.h, Color::new(0.0, 0.0, 0.0, 0.5));
+    let guide = Color::new(1.0, 1.0, 1.0, 0.12);
+    for (level, label) in [(0.0, "0%"), (0.5, "50%"), (1.0, "100%")] {
+        let gy = plot.y + plot.h * (1.0 - level);
+        draw_line(plot.x, gy, plot.x + plot.w, gy, 1.0, guide);
+        let dims = measure_text(label, None, 14, 1.0);
+        let ty = (gy + dims.offset_y / 2.0).clamp(rect.y + dims.offset_y, rect.y + rect.h);
+        draw_text(label, plot.x - 4.0 - dims.width, ty, 14.0, GRAY);
+    }
+    let step = plot.w / (HISTORY_DAYS - 1) as f32;
+    let start = plot.x + plot.w - (history.days.len().max(1) - 1) as f32 * step;
+    let point = |i: usize, p: f32| vec2(start + i as f32 * step, plot.y + plot.h * (1.0 - p.clamp(0.0, 1.0)));
+    for (i, pair) in history.days.iter().collect::<Vec<_>>().windows(2).enumerate() {
+        let (a, b) = (point(i, *pair[0]), point(i + 1, *pair[1]));
+        draw_line(a.x, a.y, b.x, b.y, 2.0, color);
+    }
+    let shown = history.days.len();
+    let label = format!("Last {shown} day{}", if shown == 1 { "" } else { "s" });
+    let w = measure_text(&label, None, 14, 1.0).width;
+    draw_text(&label, plot.x + plot.w - w, plot.y + plot.h + 16.0, 14.0, GRAY);
+}
+
 /// Top-right panels under the clock: industry and where it goes (the
 /// factories/guns slider), guns and where they go (the
 /// reinforce/train slider), logistics (the army's strength), then training (progress, the strength new
@@ -746,6 +823,7 @@ fn draw_production(
     production: &Production,
     units: &Units,
     player: CountryId,
+    history: &StrengthHistory,
 ) -> Vec<Command> {
     let mut commands = Vec::new();
     const W: f32 = 380.0;
@@ -840,7 +918,7 @@ fn draw_production(
     }
     // Logistics: how far the army is from full strength, and how long
     // until it is.
-    const H_ARMY: f32 = 70.0;
+    const H_ARMY: f32 = 70.0 + GRAPH_H + 26.0;
     let y = y + H1 + 4.0;
     ui.panel(Rect::new(x, y, W, H_ARMY));
     draw_text("Logistics", x + 10.0, y + 24.0, 20.0, WHITE);
@@ -855,6 +933,8 @@ fn draw_production(
     let bar = Rect::new(x + 10.0, y + 54.0, W - 20.0, 6.0);
     draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
     draw_rectangle(bar.x, bar.y, bar.w * percent, bar.h, green);
+    let graph = Rect::new(x + 10.0, y + 72.0, W - 20.0, GRAPH_H);
+    draw_strength_graph(graph, history, green);
 
     // Train units: the next division.
     const H2: f32 = 142.0;
