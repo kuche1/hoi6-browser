@@ -156,7 +156,7 @@ async fn main() {
             eprintln!("can't listen on {addr}: {e}");
             std::process::exit(1);
         });
-    println!("Serving on http://localhost:{port} (multiplayer at /ws)");
+    println!("Serving on http://localhost:{port}");
     axum::serve(listener, app).await.expect("server runs");
 }
 
