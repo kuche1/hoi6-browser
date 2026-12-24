@@ -1,6 +1,9 @@
-//! Industry, training new divisions and reinforcing damaged ones.
+//! Industry, factories, training new divisions and reinforcing damaged ones.
 //!
-//! Each country's provinces produce industry every hour. A share of it
+//! Each country's provinces, plus the factories it has built, produce
+//! industry every hour. A share of it (the "factory share") builds more
+//! factories: every `FACTORY_COST` spent adds `FACTORY_INDUSTRY` per day
+//! for good. The rest makes guns. A share of the guns
 //! (set per country, the "reinforce share") refills lost strength of its
 //! divisions; the rest, plus whatever reinforcement didn't need, trains
 //! new divisions without pause. A division costs `DIVISION_COST` at full
@@ -37,6 +40,13 @@ fn rural_weight(terrain: Terrain) -> f32 {
     }
 }
 
+/// Industry needed to build a factory...
+pub const FACTORY_COST: f32 = 1000.0;
+/// ...and the industry per day it adds.
+pub const FACTORY_INDUSTRY: f32 = 2.0;
+/// Factory share countries start with.
+pub const DEFAULT_FACTORY_SHARE: f32 = 0.25;
+
 /// Reinforce share countries start with.
 pub const DEFAULT_REINFORCE_SHARE: f32 = 0.6;
 /// Lowest share of full strength new divisions may be deployed at.
@@ -57,8 +67,18 @@ pub struct Production {
     #[serde(default)]
     deploy_strength: HashMap<CountryId, f32>,
     capitals: HashMap<CountryId, HexCoord>,
-    /// Industry per day of each country, indexed like `Map::countries`.
+    /// Industry per day of each country's land, indexed like
+    /// `Map::countries`.
     industry: Vec<f32>,
+    /// Share of industry (0..=1) each country spends on factories.
+    #[serde(default)]
+    factory_share: HashMap<CountryId, f32>,
+    /// Industry per day each country's built factories add.
+    #[serde(default)]
+    factories: HashMap<CountryId, f32>,
+    /// Industry put into each country's next factory.
+    #[serde(default)]
+    factory_progress: HashMap<CountryId, f32>,
 }
 
 impl Production {
@@ -74,11 +94,48 @@ impl Production {
             deploy_strength: HashMap::new(),
             capitals,
             industry: industry_per_day(map),
+            factory_share: HashMap::new(),
+            factories: HashMap::new(),
+            factory_progress: HashMap::new(),
         }
     }
 
+    /// Industry per day of `country`: its land plus its built factories.
     pub fn industry(&self, country: CountryId) -> f32 {
-        self.industry.get(country.index()).copied().unwrap_or(0.0)
+        self.industry.get(country.index()).copied().unwrap_or(0.0) + self.factories(country)
+    }
+
+    /// Industry per day `country`'s built factories add.
+    pub fn factories(&self, country: CountryId) -> f32 {
+        self.factories.get(&country).copied().unwrap_or(0.0)
+    }
+
+    pub fn factory_share(&self, country: CountryId) -> f32 {
+        self.factory_share
+            .get(&country)
+            .copied()
+            .unwrap_or(DEFAULT_FACTORY_SHARE)
+    }
+
+    pub fn set_factory_share(&mut self, country: CountryId, share: f32) {
+        self.factory_share.insert(country, share.clamp(0.0, 1.0));
+    }
+
+    /// Industry put into the next factory so far (out of `FACTORY_COST`).
+    pub fn factory_progress(&self, country: CountryId) -> f32 {
+        self.factory_progress.get(&country).copied().unwrap_or(0.0)
+    }
+
+    /// Industry per day that goes to guns: reinforcing and training.
+    pub fn guns(&self, country: CountryId) -> f32 {
+        self.industry(country) * (1.0 - self.factory_share(country))
+    }
+
+    /// Hours until the next factory is built at the current rate.
+    pub fn hours_to_next_factory(&self, country: CountryId) -> Option<f32> {
+        let per_hour = self.industry(country) * self.factory_share(country) / 24.0;
+        let left = (FACTORY_COST - self.factory_progress(country)).max(0.0);
+        (per_hour > 0.0).then(|| left / per_hour)
     }
 
     /// Industry put into the next division so far (out of `division_cost`).
@@ -133,7 +190,7 @@ impl Production {
     /// Hours until the next division is done at the current rate:
     /// training gets everything if no division needs reinforcing.
     pub fn hours_to_next(&self, country: CountryId, units: &Units) -> Option<f32> {
-        let mut per_hour = self.industry(country) / 24.0;
+        let mut per_hour = self.guns(country) / 24.0;
         if units.has_damaged(country) {
             per_hour *= 1.0 - self.reinforce_share(country);
         }
@@ -149,7 +206,7 @@ impl Production {
         if missing == 0.0 {
             return Some(0.0);
         }
-        let per_hour = self.industry(country) / 24.0 * self.reinforce_share(country);
+        let per_hour = self.guns(country) / 24.0 * self.reinforce_share(country);
         (per_hour > 0.0).then(|| missing * STRENGTH_COST / per_hour)
     }
 
@@ -157,7 +214,16 @@ impl Production {
     pub fn tick(&mut self, map: &Map, units: &mut Units) {
         self.industry = industry_per_day(map);
         for (id, _) in map.countries() {
-            let per_hour = self.industry[id.index()] / 24.0;
+            // Factories first: what they get is not there for guns.
+            let to_factories = self.industry(id) * self.factory_share(id) / 24.0;
+            let built = self.factory_progress.entry(id).or_default();
+            *built += to_factories;
+            while *built >= FACTORY_COST {
+                *built -= FACTORY_COST;
+                *self.factories.entry(id).or_default() += FACTORY_INDUSTRY;
+            }
+
+            let per_hour = self.guns(id) / 24.0;
             if per_hour <= 0.0 {
                 continue;
             }
@@ -324,7 +390,7 @@ puppp
         units.damage_for_test(id, 50.0);
         p.set_reinforce_share(a, 0.25);
         p.tick(&map, &mut units);
-        let per_hour = p.industry(a) / 24.0;
+        let per_hour = p.guns(a) / 24.0;
         let strength = units.get(id).unwrap().strength;
         assert!((strength - (50.0 + 0.25 * per_hour / STRENGTH_COST)).abs() < 1e-3);
         assert!((p.progress(a) - 0.75 * per_hour).abs() < 1e-3);
@@ -338,7 +404,24 @@ puppp
         units.add(a, HexCoord::new(0, 0));
         p.set_reinforce_share(a, 1.0);
         p.tick(&map, &mut units);
-        assert!((p.progress(a) - p.industry(a) / 24.0).abs() < 1e-3);
+        assert!((p.progress(a) - p.guns(a) / 24.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn factories_add_industry() {
+        let (map, a, _) = setup();
+        let mut p = Production::new(&map);
+        let mut units = Units::default();
+        let base = p.industry(a);
+        p.set_factory_share(a, 1.0);
+        assert_eq!(p.guns(a), 0.0);
+        let hours = (FACTORY_COST / (base / 24.0)).ceil() as usize;
+        for _ in 0..hours {
+            p.tick(&map, &mut units);
+        }
+        assert_eq!(p.factories(a), FACTORY_INDUSTRY);
+        assert!((p.industry(a) - (base + FACTORY_INDUSTRY)).abs() < 1e-4);
+        assert_eq!(p.progress(a), 0.0, "nothing went to guns");
     }
 
     #[test]
@@ -350,7 +433,7 @@ puppp
         assert_eq!(p.hours_to_full(a, &units), Some(0.0));
         units.damage_for_test(id, 50.0);
         p.set_reinforce_share(a, 0.5);
-        let per_hour = p.industry(a) / 24.0 * 0.5;
+        let per_hour = p.guns(a) / 24.0 * 0.5;
         let hours = p.hours_to_full(a, &units).unwrap();
         assert!((hours - 50.0 * STRENGTH_COST / per_hour).abs() < 1e-2);
         p.set_reinforce_share(a, 0.0);

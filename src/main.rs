@@ -670,6 +670,7 @@ fn draw_selection_panel(
 }
 
 /// Top-right panels under the clock: industry and where it goes (the
+/// factories/guns slider), guns and where they go (the
 /// reinforce/train slider), logistics (the army's strength), then training (progress, the strength new
 /// divisions deploy at and which front they join).
 /// Returns the commands for what the player changed.
@@ -691,20 +692,56 @@ fn draw_production(
         draw_text(value, x + W - 10.0 - w, y, 18.0, color);
     };
 
-    // Industry, and how it splits between reinforcing and training.
-    const H1: f32 = 98.0;
+    // Industry, and how it splits between factories and guns.
+    const H0: f32 = 130.0;
     let y = 92.0;
-    ui.panel(Rect::new(x, y, W, H1));
+    ui.panel(Rect::new(x, y, W, H0));
     let industry = production.industry(player);
     draw_text(&format!("Industry  {industry:.1} / day"), x + 10.0, y + 24.0, 20.0, WHITE);
+    let blue = Color::new(0.45, 0.7, 1.0, 1.0);
+    let red = Color::new(1.0, 0.5, 0.4, 1.0);
+    let factory_share = production.factory_share(player);
+    let guns = production.guns(player);
+    row(
+        &format!("Factories {:.0}%", factory_share * 100.0),
+        &format!("{:.1} / day", industry - guns),
+        y + 48.0,
+        blue,
+    );
+    row(
+        &format!("Guns {:.0}%", (1.0 - factory_share) * 100.0),
+        &format!("{guns:.1} / day"),
+        y + 70.0,
+        red,
+    );
+    let new_share = ui.slider("factories", Rect::new(x + 14.0, y + 82.0, W - 28.0, 6.0), factory_share);
+    if new_share != factory_share {
+        commands.push(Command::SetFactoryShare(new_share));
+    }
+    let next = match production.hours_to_next_factory(player) {
+        Some(hours) => format!("Next factory in {}", countdown(hours.ceil() as u32)),
+        None => "No factories being built".to_owned(),
+    };
+    let built = format!("Built +{:.0} / day", production.factories(player));
+    row(&next, &built, y + 110.0, LIGHTGRAY);
+    let fraction = (production.factory_progress(player) / production::FACTORY_COST).clamp(0.0, 1.0);
+    let bar = Rect::new(x + 10.0, y + 118.0, W - 20.0, 6.0);
+    draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
+    draw_rectangle(bar.x, bar.y, bar.w * fraction, bar.h, blue);
+
+    // Guns, and how they split between reinforcing and training.
+    const H1: f32 = 98.0;
+    let y = y + H0 + 4.0;
+    ui.panel(Rect::new(x, y, W, H1));
+    draw_text(&format!("Guns  {guns:.1} / day"), x + 10.0, y + 24.0, 20.0, WHITE);
     // With every division at full strength the reinforce share isn't
     // needed and goes to training too.
     let share = production.reinforce_share(player);
     let all_full = !units.has_damaged(player);
-    let reinforcing = if all_full { 0.0 } else { industry * share };
+    let reinforcing = if all_full { 0.0 } else { guns * share };
     let percent = format!("{:.0}%", share * 100.0);
     let train_percent = format!("{:.0}%", (1.0 - share) * 100.0);
-    let training = format!("{:.1} / day", industry - reinforcing);
+    let training = format!("{:.1} / day", guns - reinforcing);
     if all_full {
         // The slider's split isn't used: both shares struck through, with
         // what happens instead after them.

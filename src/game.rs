@@ -36,6 +36,8 @@ pub enum Command {
         against: Option<CountryId>,
     },
     SetReinforceShare(f32),
+    /// Share of industry spent on factories; the rest makes guns.
+    SetFactoryShare(f32),
     /// Share of full strength new divisions are deployed at.
     SetDeployStrength(f32),
     SetNewFront(Front),
@@ -126,6 +128,11 @@ impl Game {
                 if share.is_finite() {
                     self.production
                         .set_reinforce_share(country, share.clamp(0.0, 1.0));
+                }
+            }
+            Command::SetFactoryShare(share) => {
+                if share.is_finite() {
+                    self.production.set_factory_share(country, share);
                 }
             }
             Command::SetDeployStrength(share) => {
