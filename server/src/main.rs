@@ -24,7 +24,9 @@ use hoi6_browser::map::CountryId;
 use hoi6_browser::protocol::{self, ClientMsg, ServerMsg, You};
 use hoi6_browser::scenario::SCENARIOS;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use axum::http::{HeaderValue, header};
 use tower_http::services::ServeDir;
+use tower_http::set_header::SetResponseHeaderLayer;
 
 /// How often the game advances and changes are sent out.
 const TICK: Duration = Duration::from_millis(100);
@@ -148,9 +150,17 @@ async fn main() {
     let shared: Shared = Arc::default();
     tokio::spawn(run_game(shared.clone()));
 
+    // Browsers check with the server on every load whether a file changed
+    // (cheap when it hasn't), so nobody keeps running an old build after
+    // an update; it would be refused by the version check anyway.
+    let no_cache = SetResponseHeaderLayer::overriding(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache"),
+    );
     let app = Router::new()
         .route("/ws", get(join))
         .fallback_service(ServeDir::new(web_dir))
+        .layer(no_cache)
         .with_state(shared);
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr)
