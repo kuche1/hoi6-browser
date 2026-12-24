@@ -167,6 +167,15 @@ impl Production {
         (actual * scale + offset).round().max(0.0) as u32
     }
 
+    /// What `viewer` believes `target`'s industry per day is. The land's
+    /// share is exact (anyone can see the land on the map); the factories'
+    /// is the [`Self::factory_estimate`], so the two estimates agree.
+    pub fn industry_estimate(&self, map: &Map, viewer: CountryId, target: CountryId, month: i32) -> f32 {
+        let land = self.industry(target) - self.factory_industry(target);
+        let factories = self.factory_estimate(map, viewer, target, month);
+        land + factories as f32 * FACTORY_INDUSTRY
+    }
+
     /// Recomputes every country's industry from the land it holds now.
     fn update_industry(&mut self, map: &Map) {
         let mut from_factories = vec![0.0; map.countries().count()];

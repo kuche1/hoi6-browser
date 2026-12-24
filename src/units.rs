@@ -97,7 +97,7 @@ pub struct Division {
     /// Manpower and equipment, 0..=MAX_STRENGTH. At 0 the division is gone.
     pub strength: f32,
     /// Front assignment; every division starts holding the front. Manual
-    /// orders pause it (see `manual`); Halt takes it off.
+    /// orders pause it (see `manual`); the front buttons toggle it off.
     pub front: Front,
     /// The country whose border the front runs along; `None` for every
     /// country at war with the owner. A front against a country at peace

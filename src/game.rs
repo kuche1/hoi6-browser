@@ -134,7 +134,6 @@ impl Game {
             Command::Halt { ids } => {
                 for id in self.own(country, ids) {
                     self.units.halt(id);
-                    self.units.set_front(id, Front::Off);
                 }
             }
             Command::SetFront { ids, front, against } => {

@@ -196,10 +196,13 @@ async fn main() {
         // `ai::run`); F twice, along the borders with every enemy. G does
         // the same, and they also attack once at war.
         // Z works like F, as in other grand strategy games.
-        if is_key_pressed(KeyCode::F) || is_key_pressed(KeyCode::Z) {
+        if is_key_pressed(KeyCode::G) || is_key_pressed(KeyCode::Z) {
             pick_front(&mut picking_front, &mut commands, &ids, Front::Hold);
         }
-        if is_key_pressed(KeyCode::G) {
+        if is_key_pressed(KeyCode::U) {
+            commands.push(unassign(&ids));
+        }
+        if is_key_pressed(KeyCode::F) {
             pick_front(&mut picking_front, &mut commands, &ids, Front::Attack);
         }
         if is_key_pressed(KeyCode::Escape) {
@@ -293,8 +296,8 @@ async fn main() {
         }
         if let Some(front) = picking_front {
             let (key, verb) = match front {
-                Front::Attack => ("G", "to attack"),
-                _ => ("F/Z", "to hold the border with"),
+                Front::Attack => ("F", "to attack"),
+                _ => ("G/Z", "to hold the border with"),
             };
             let hint = format!("Click a country {verb}  ({key}: all enemies)");
             ui.tooltip(&hint, Rect::new(mouse.x + 16.0, mouse.y + 8.0, 0.0, 16.0));
@@ -322,6 +325,7 @@ async fn main() {
             match clicked {
                 Some(SelectionClick::Row(id)) => selection.click_row(id, shift_down()),
                 Some(SelectionClick::Halt) => commands.push(Command::Halt { ids }),
+                Some(SelectionClick::Unassign) => commands.push(unassign(&ids)),
                 Some(SelectionClick::Front(front)) => {
                     pick_front(&mut picking_front, &mut commands, &ids, front);
                 }
@@ -563,6 +567,20 @@ fn draw_front_line(
     }
 }
 
+/// Takes divisions off their front.
+fn unassign(ids: &[DivisionId]) -> Command {
+    Command::SetFront {
+        ids: ids.to_vec(),
+        front: Front::Off,
+        against: None,
+    }
+}
+
+/// Whether every one of `ids` is on `front` (so its button shows as on).
+fn all_on_front(units: &Units, ids: &[DivisionId], front: Front) -> bool {
+    !ids.is_empty() && ids.iter().all(|&id| units.get(id).is_some_and(|d| d.front == front))
+}
+
 /// F/G or a front button: starts picking the country to put the selected
 /// divisions on the front against; pressed again while picking, the
 /// front against every enemy.
@@ -606,6 +624,7 @@ enum SelectionClick {
     /// Order buttons for the selected divisions; same as their hotkeys.
     Halt,
     Front(Front),
+    Unassign,
     /// Keep the top half (`true`) or the bottom half.
     Halve(bool),
 }
@@ -623,7 +642,7 @@ fn draw_selection_panel(
 ) -> Option<SelectionClick> {
     const MAX_ROWS: usize = 8;
     const ROW_H: f32 = 26.0;
-    const W: f32 = 540.0;
+    const W: f32 = 600.0;
     let listed: Vec<_> = selection
         .listed()
         .iter()
@@ -689,8 +708,9 @@ fn draw_selection_panel(
     }
     let buttons = [
         ("Halt", "Stop moving (H)", SelectionClick::Halt),
-        ("Front Def", "Hold the border with a country (F or Z)", SelectionClick::Front(Front::Hold)),
-        ("Front Atk", "Attack across the border with a country (G)", SelectionClick::Front(Front::Attack)),
+        ("Front Atk", "Attack across the border with a country (F)", SelectionClick::Front(Front::Attack)),
+        ("Front Def", "Hold the border with a country (G or Z)", SelectionClick::Front(Front::Hold)),
+        ("Unassign", "Take off the front (U)", SelectionClick::Unassign),
         ("Top Half", "Keep the top half (S)", SelectionClick::Halve(true)),
         ("Bot Half", "Keep the bottom half (D)", SelectionClick::Halve(false)),
     ];
@@ -698,9 +718,15 @@ fn draw_selection_panel(
     let bw = (W - 12.0 - gap * (buttons.len() - 1) as f32) / buttons.len() as f32;
     let by = y + h - 38.0;
     let mouse = Vec2::from(mouse_position());
+    let selected = selection.selected();
     for (i, (label, tip, click)) in buttons.into_iter().enumerate() {
         let rect = Rect::new(6.0 + i as f32 * (bw + gap), by, bw, 32.0);
-        if ui.button(rect, label) {
+        // Front buttons light up when every selected division is on that front.
+        let on = match click {
+            SelectionClick::Front(front) => all_on_front(units, selected, front),
+            _ => false,
+        };
+        if ui.toggle_button(rect, label, on) {
             clicked = Some(click);
         }
         if rect.contains(mouse) {
@@ -890,7 +916,8 @@ fn draw_country_panel(
     // gets a line of its own.
     let incoming = diplomacy.war_countdown(other, player);
     const W: f32 = 380.0;
-    let line = if incoming.is_some() { 24.0 } else { 0.0 };
+    // Extra height: the estimates line, and the countdown's.
+    let line = 24.0 + if incoming.is_some() { 24.0 } else { 0.0 };
     let h = 140.0 + line;
     let x = (screen_width() - W) / 2.0;
     let y = screen_height() - h - 20.0;
@@ -908,10 +935,10 @@ fn draw_country_panel(
     let date = &game.clock.date;
     let month = date.year * 12 + i32::from(date.month);
     let estimate = game.production.factory_estimate(map, player, other, month);
+    let industry = game.production.industry_estimate(map, player, other, month);
     let plural = if estimate == 1 { "y" } else { "ies" };
-    let text = format!("~{estimate} factor{plural} (estimate)");
-    let w = measure_text(&text, None, 18, 1.0).width;
-    draw_text(&text, x + W - 16.0 - w, y + 64.0, 18.0, Color::new(0.45, 0.7, 1.0, 1.0));
+    let text = format!("Estimated: ~{estimate} factor{plural}, ~{industry:.0} industry/day");
+    draw_text(&text, x + 16.0, y + 88.0, 18.0, Color::new(0.45, 0.7, 1.0, 1.0));
 
     // Who else this country fights; a war with the player is shown below.
     let red = Color::new(1.0, 0.4, 0.35, 1.0);
@@ -927,10 +954,10 @@ fn draw_country_panel(
         (false, false) => (fit_list("At war with: ", &enemies, W - 32.0, 18), red),
         (false, true) => (fit_list("Also at war with: ", &enemies, W - 32.0, 18), red),
     };
-    draw_text(&wars, x + 16.0, y + 88.0, 18.0, color);
+    draw_text(&wars, x + 16.0, y + 112.0, 18.0, color);
     if let Some(hours) = incoming {
         let text = format!("Declared war on you: starts in {}", countdown(hours));
-        draw_text(&text, x + 16.0, y + 112.0, 18.0, red);
+        draw_text(&text, x + 16.0, y + 136.0, 18.0, red);
     }
 
     let y = y + line;
