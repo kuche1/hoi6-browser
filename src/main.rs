@@ -778,10 +778,8 @@ fn draw_selection_panel(
 
 /// Days of army strength the logistics graph shows.
 const HISTORY_DAYS: usize = 180;
-/// Height of the logistics graph of army strength...
-const GRAPH_H: f32 = 180.0;
-/// ...and of the stockpile.
-const STOCK_GRAPH_H: f32 = 100.0;
+/// Height of each logistics graph.
+const GRAPH_H: f32 = 170.0;
 /// Color of the stockpile in the Guns and Logistics boxes.
 const STOCK_COLOR: Color = Color::new(0.8, 0.6, 0.95, 1.0);
 
@@ -1157,34 +1155,54 @@ fn draw_production(
     // Logistics: how far the army is from full strength, and how long
     // until it is.
     if *open == Some(InfoBox::Logistics) {
-        const H_ARMY: f32 = 50.0 + GRAPH_H + 26.0 + 34.0 + STOCK_GRAPH_H + 26.0;
+        // Two groups laid out the same way: a status line with a figure on
+        // the right, a bar, and the last days as a graph.
+        const SECTION_H: f32 = 50.0 + GRAPH_H + 26.0;
+        const H_ARMY: f32 = 32.0 + SECTION_H + 32.0 + SECTION_H + 8.0;
         ui.panel(Rect::new(x, y, W, H_ARMY));
+        let section = |title: &str,
+                       top: f32,
+                       text: &str,
+                       figure: &str,
+                       fill: f32,
+                       days: &std::collections::VecDeque<f32>,
+                       graph_top: f32,
+                       step: f32,
+                       color: Color| {
+            draw_group(x, W, title, top, top + SECTION_H);
+            row(text, figure, top + 24.0, LIGHTGRAY);
+            let bar = Rect::new(x + 10.0, top + 32.0, W - 20.0, 6.0);
+            draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
+            draw_rectangle(bar.x, bar.y, bar.w * fill.clamp(0.0, 1.0), bar.h, color);
+            let graph = Rect::new(x + 10.0, top + 50.0, W - 20.0, GRAPH_H);
+            draw_history_graph(graph, days, graph_top, step, color);
+        };
+
+        // Army strength: how far from full, and how long until it is.
         let (have, full) = units.army_strength(player);
-        let (text, color) = match production.hours_to_full(player, units) {
-            Some(0.0) => ("Army fully reinforced".to_owned(), GRAY),
-            Some(hours) => (format!("Army fully reinforced in {}", countdown(hours.ceil() as u32)), LIGHTGRAY),
-            None => ("Army not being reinforced".to_owned(), LIGHTGRAY),
+        let text = match production.hours_to_full(player, units) {
+            Some(0.0) => "Fully reinforced".to_owned(),
+            Some(hours) => format!("Fully reinforced in {}", countdown(hours.ceil() as u32)),
+            None => "Not being reinforced".to_owned(),
         };
         let percent = if full > 0.0 { have / full } else { 1.0 };
-        row(&text, &format!("{:.0}%", percent * 100.0), y + 24.0, color);
-        let bar = Rect::new(x + 10.0, y + 32.0, W - 20.0, 6.0);
-        draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
-        draw_rectangle(bar.x, bar.y, bar.w * percent, bar.h, green);
-        let graph = Rect::new(x + 10.0, y + 50.0, W - 20.0, GRAPH_H);
-        draw_history_graph(graph, &history.days, 1.0, 0.1, green);
+        let figure = format!("{:.0}%", percent * 100.0);
+        let top = y + 32.0;
+        section("Army Strength", top, &text, &figure, percent, &history.days, 1.0, 0.1, green);
 
-        // The stockpile: how much, against its target, and over time.
-        let y = y + 50.0 + GRAPH_H + 26.0;
+        // The stockpile: how much against its target, as a share of the
+        // army's full strength.
         let stock = production.stockpile(player);
         let target = production.stockpile_target(player, units);
         let share = if full > 0.0 { stock / full } else { 0.0 };
-        let text = format!("{stock:.1} / {target:.1} ({:.1}% of army)", share * 100.0);
-        row("Stockpile", &text, y + 24.0, STOCK_COLOR);
+        let text = format!("Stockpiled {stock:.1} / {target:.1}");
+        let figure = format!("{:.1}%", share * 100.0);
+        let fill = if target > 0.0 { stock / target } else { 0.0 };
         // Up to the largest target, or higher if it holds more than that.
         let peak = history.stockpile.iter().copied().fold(share, f32::max);
-        let top = (peak.max(production::MAX_STOCKPILE_SHARE) / 0.05).ceil() * 0.05;
-        let graph = Rect::new(x + 10.0, y + 34.0, W - 20.0, STOCK_GRAPH_H);
-        draw_history_graph(graph, &history.stockpile, top, 0.05, STOCK_COLOR);
+        let graph_top = (peak.max(production::MAX_STOCKPILE_SHARE) / 0.05).ceil() * 0.05;
+        let top = top + SECTION_H + 32.0;
+        section("Stockpile", top, &text, &figure, fill, &history.stockpile, graph_top, 0.05, STOCK_COLOR);
     }
 
     // Train units: the next division.
