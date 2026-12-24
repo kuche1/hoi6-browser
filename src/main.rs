@@ -1120,15 +1120,14 @@ fn draw_production(
                 "Equipment kept in reserve, as a share of your\n\
                  army's full strength.\n\
                  \n\
-                 When a division loses strength, it is refilled\n\
-                 from the stockpile at once, up to {:.0} strength\n\
-                 per hour. New guns only cover what the\n\
-                 stockpile can't.\n\
-                 It fills up from the Reinforce share once no\n\
-                 division needs reinforcing.\n\
+                 Damaged divisions are refilled from it first,\n\
+                 then from new guns. Either way, a division takes\n\
+                 in at most {:.0} strength per hour in total.\n\
+                 It fills up from whatever of the Reinforce share\n\
+                 the divisions can't take in.\n\
                  Lowering it keeps what is already stockpiled;\n\
                  the extra is not put into training.",
-                production::STOCKPILE_DRAW_PER_HOUR,
+                production::REINFORCE_PER_HOUR,
             );
             ui.tooltip(&tip, stock_row);
         }

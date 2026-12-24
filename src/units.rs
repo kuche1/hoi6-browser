@@ -326,21 +326,44 @@ impl Units {
             .fold((0.0, 0.0), |(have, full), d| (have + d.strength, full + MAX_STRENGTH))
     }
 
+    /// Reinforces `country`'s damaged divisions from `sources` (strength
+    /// points, used in order), each division taking in at most `cap` this
+    /// call. Returns what was used from each source.
+    pub fn reinforce_capped(&mut self, country: CountryId, cap: f32, sources: &[f32]) -> Vec<f32> {
+        let room: Vec<(usize, f32)> = self
+            .divisions
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.owner == country && d.strength > 0.0 && d.strength < MAX_STRENGTH)
+            .map(|(i, d)| (i, cap.min(MAX_STRENGTH - d.strength)))
+            .collect();
+        let total_room: f32 = room.iter().map(|&(_, r)| r).sum();
+        let mut left = total_room;
+        let used: Vec<f32> = sources
+            .iter()
+            .map(|&s| {
+                let take = s.max(0.0).min(left);
+                left -= take;
+                take
+            })
+            .collect();
+        let given = total_room - left;
+        if given > 0.0 {
+            // Each division gets its share of the room it had.
+            for &(i, r) in &room {
+                let d = &mut self.divisions[i];
+                d.strength = (d.strength + given * r / total_room).min(MAX_STRENGTH);
+            }
+        }
+        used
+    }
+
     /// How many of `country`'s divisions are below full strength.
     pub fn damaged_count(&self, country: CountryId) -> usize {
         self.divisions
             .iter()
             .filter(|d| d.owner == country && d.strength > 0.0 && d.strength < MAX_STRENGTH)
             .count()
-    }
-
-    /// Spreads `points` of strength evenly over `country`'s damaged
-    /// divisions, never above full strength. Returns the points used.
-    pub fn reinforce(&mut self, country: CountryId, points: f32) -> f32 {
-        let own: Vec<usize> = (0..self.divisions.len())
-            .filter(|&i| self.divisions[i].owner == country)
-            .collect();
-        points - self.fill_evenly(&own, points)
     }
 
     /// Spreads `points` of strength evenly over the damaged (but alive)

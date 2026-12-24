@@ -66,8 +66,9 @@ fn signed_noise(key: u64, salt: u64) -> f32 {
 pub const MAX_STOCKPILE_SHARE: f32 = 0.2;
 /// Stockpile share a country starts with.
 pub const DEFAULT_STOCKPILE_SHARE: f32 = 0.02;
-/// Strength per hour each damaged division can draw from the stockpile.
-pub const STOCKPILE_DRAW_PER_HOUR: f32 = 2.0;
+/// Most strength a division takes in per hour when reinforced, from the
+/// stockpile and new guns together.
+pub const REINFORCE_PER_HOUR: f32 = 2.0;
 
 /// Chance a new factory goes to a city (when the country has both
 /// cities and other land).
@@ -405,15 +406,15 @@ impl Production {
         if missing == 0.0 {
             return Some(0.0);
         }
-        // The stockpile covers what it can, quickly; guns the rest.
-        let stock = self.stockpile(country);
-        let draw = units.damaged_count(country) as f32 * STOCKPILE_DRAW_PER_HOUR;
-        let from_stock = missing.min(stock);
-        let per_hour = self.guns(country) / 24.0 * self.reinforce_share(country);
+        // At least as long as the cap allows; the stockpile covers what it
+        // can, guns the rest.
+        let capped = missing / (units.damaged_count(country) as f32 * REINFORCE_PER_HOUR);
+        let from_stock = missing.min(self.stockpile(country));
         if from_stock >= missing {
-            return Some(missing / draw.max(f32::EPSILON));
+            return Some(capped);
         }
-        (per_hour > 0.0).then(|| (missing - from_stock) * STRENGTH_COST / per_hour)
+        let per_hour = self.guns(country) / 24.0 * self.reinforce_share(country) / STRENGTH_COST;
+        (per_hour > 0.0).then(|| capped.max((missing - from_stock) / per_hour))
     }
 
     /// One hour of production for every country.
@@ -447,23 +448,20 @@ impl Production {
             if per_hour <= 0.0 {
                 continue;
             }
-            // The stockpile refills damaged divisions first, quickly.
-            let stock = self.stockpile.get(&id).copied().unwrap_or(0.0);
-            if stock > 0.0 && units.has_damaged(id) {
-                let draw = stock.min(units.damaged_count(id) as f32 * STOCKPILE_DRAW_PER_HOUR);
-                let drawn = units.reinforce(id, draw);
-                self.stockpile.insert(id, stock - drawn);
-            }
-            // Then the reinforce share: what damaged divisions still need,
-            // then topping up the stockpile; the rest goes to training.
-            // Above its target the stockpile is just kept, not spent on
-            // training.
+            // Damaged divisions are refilled from the stockpile first, then
+            // from the reinforce share, each taking in at most
+            // REINFORCE_PER_HOUR. What they can't take tops up the
+            // stockpile; the rest goes to training. Above its target the
+            // stockpile is just kept, not spent on training.
             let budget = per_hour * self.reinforce_share(id);
-            let mut used = if budget > 0.0 && units.has_damaged(id) {
-                units.reinforce(id, budget / STRENGTH_COST) * STRENGTH_COST
-            } else {
-                0.0
-            };
+            let stock = self.stockpile.get(&id).copied().unwrap_or(0.0);
+            let mut used = 0.0;
+            if units.has_damaged(id) {
+                let sources = [stock, budget / STRENGTH_COST];
+                let taken = units.reinforce_capped(id, REINFORCE_PER_HOUR, &sources);
+                self.stockpile.insert(id, stock - taken[0]);
+                used = taken[1] * STRENGTH_COST;
+            }
             let target = self.stockpile_target(id, units);
             let stock = self.stockpile.get(&id).copied().unwrap_or(0.0);
             let room = (target - stock).max(0.0);
@@ -771,6 +769,21 @@ puppp
         p.tick(&map, &mut units);
         assert_eq!(units.get(id).unwrap().strength, MAX_STRENGTH);
         assert!(p.stockpile(a) < target);
+    }
+
+    #[test]
+    fn reinforcement_is_capped_per_division() {
+        let (map, a, _) = setup();
+        let mut p = Production::new(&map);
+        let mut units = Units::default();
+        let id = units.add(a, HexCoord::new(0, 0));
+        units.damage_for_test(id, 50.0);
+        // Plenty in the stockpile and lots of guns: still only the cap.
+        p.stockpile.insert(a, 1000.0);
+        p.tick(&map, &mut units);
+        let d = units.get(id).unwrap();
+        assert!((d.strength - (50.0 + REINFORCE_PER_HOUR)).abs() < 1e-3, "{}", d.strength);
+        assert!((p.stockpile(a) - (1000.0 - REINFORCE_PER_HOUR)).abs() < 1e-3);
     }
 
     #[test]
