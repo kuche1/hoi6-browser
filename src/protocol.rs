@@ -3,6 +3,10 @@
 //!
 //! The server runs the game. Each browser sends what its player does and
 //! gets the game state back about ten times a second.
+//!
+//! Postcard has no field names, so both sides must be built from the same
+//! code: a browser's first message is its [`version`], and the server
+//! answers a mismatch with [`ServerMsg::Outdated`] and hangs up.
 
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +28,9 @@ pub enum ClientMsg {
 
 #[derive(Serialize, Deserialize)]
 pub enum ServerMsg {
+    /// The browser runs another version than the server and must reload.
+    /// Keep this first and without fields, so every version can read it.
+    Outdated,
     /// No game yet: the host is choosing the map.
     Lobby {
         host: bool,
@@ -61,6 +68,8 @@ pub fn encode_snapshot(game: &Game, you: You, owners: Option<&[(u32, CountryId)]
     // Borrowing mirror of `ServerMsg::State`, to avoid cloning the game.
     #[derive(Serialize)]
     enum Msg<'a> {
+        #[allow(dead_code)]
+        Outdated,
         #[allow(dead_code)]
         Lobby {
             host: bool,
@@ -122,6 +131,45 @@ impl Snapshot {
         game.clock = self.clock;
         game.players = self.players;
     }
+}
+
+/// This build's protocol version: a hash of the code of every type sent
+/// between browser and server, and of the maps (provinces are sent by
+/// index), worked out at compile time. Any change to them, even a comment,
+/// gives a new version, so a browser and server only talk if built from
+/// the same code.
+pub const fn version() -> u64 {
+    VERSION
+}
+
+const VERSION: u64 = fnv1a(&[
+    include_bytes!("protocol.rs"),
+    include_bytes!("game.rs"),
+    include_bytes!("units.rs"),
+    include_bytes!("production.rs"),
+    include_bytes!("diplomacy.rs"),
+    include_bytes!("clock.rs"),
+    include_bytes!("map.rs"),
+    include_bytes!("hex.rs"),
+    include_bytes!("scenario.rs"),
+    include_bytes!("../assets/europe_1936.map"),
+    include_bytes!("../assets/europe_modern.map"),
+]);
+
+/// FNV-1a hash of `parts` one after another.
+const fn fnv1a(parts: &[&[u8]]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut p = 0;
+    while p < parts.len() {
+        let bytes = parts[p];
+        let mut i = 0;
+        while i < bytes.len() {
+            hash = (hash ^ bytes[i] as u64).wrapping_mul(0x0100_0000_01b3);
+            i += 1;
+        }
+        p += 1;
+    }
+    hash
 }
 
 pub fn encode<T: Serialize>(msg: &T) -> Vec<u8> {

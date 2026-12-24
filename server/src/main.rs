@@ -28,6 +28,9 @@ use tower_http::services::ServeDir;
 
 /// How often the game advances and changes are sent out.
 const TICK: Duration = Duration::from_millis(100);
+/// How long a browser has to send its protocol version after connecting.
+/// Pages from before the version check never send one.
+const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct Client {
     id: u64,
@@ -188,6 +191,21 @@ async fn join(ws: WebSocketUpgrade, State(shared): State<Shared>) -> Response {
 /// One player's connection, from joining to leaving.
 async fn play(socket: WebSocket, shared: Shared) {
     let (mut sink, mut stream) = socket.split();
+    // The browser must run the same version as the server, or the
+    // messages would be misread; tell it to reload otherwise.
+    let hello = tokio::time::timeout(HELLO_TIMEOUT, stream.next()).await;
+    let current = matches!(
+        hello,
+        Ok(Some(Ok(Message::Binary(ref bytes))))
+            if protocol::decode::<u64>(bytes) == Some(protocol::version())
+    );
+    if !current {
+        let outdated = protocol::encode(&ServerMsg::Outdated);
+        let _ = sink.send(Message::Binary(outdated.into())).await;
+        let _ = sink.close().await;
+        println!("refused a browser running another version");
+        return;
+    }
     let (tx, mut rx) = unbounded_channel::<Vec<u8>>();
     let id = {
         let mut server = shared.lock().expect("not poisoned");

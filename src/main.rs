@@ -1353,9 +1353,17 @@ async fn choose_start(ui: &mut Ui) -> Start {
 async fn join_multiplayer(ui: &mut Ui) -> Option<(Game, You)> {
     net::connect();
     let mut host = None;
+    let mut hello_sent = false;
+    let mut outdated = false;
     loop {
+        // First thing once connected: which version this page runs.
+        if !hello_sent && net::state() == NetState::Open {
+            net::send(&protocol::encode(&protocol::version()));
+            hello_sent = true;
+        }
         while let Some(bytes) = net::recv() {
             match protocol::decode(&bytes) {
+                Some(ServerMsg::Outdated) => outdated = true,
                 Some(ServerMsg::Lobby { host: h }) => host = Some(h),
                 Some(ServerMsg::State(snapshot)) => {
                     let you = snapshot.you;
@@ -1368,7 +1376,13 @@ async fn join_multiplayer(ui: &mut Ui) -> Option<(Game, You)> {
         clear_background(Color::from_rgba(20, 30, 45, 255));
         let back = [("Back".to_owned(), String::new())];
         let state = net::state();
-        if state == NetState::Closed {
+        if outdated {
+            let note = "The server runs another version: reload the page";
+            if draw_menu(ui, "This page is out of date", &back, Some(note)).is_some() {
+                net::disconnect();
+                return None;
+            }
+        } else if state == NetState::Closed {
             if draw_menu(ui, "Can't reach the multiplayer server", &back, None).is_some() {
                 return None;
             }
