@@ -96,8 +96,8 @@ pub struct Division {
     pub org: f32,
     /// Manpower and equipment, 0..=MAX_STRENGTH. At 0 the division is gone.
     pub strength: f32,
-    /// Front assignment; every division starts holding the front, and
-    /// manual orders take it off.
+    /// Front assignment; every division starts holding the front. Manual
+    /// orders pause it (see `manual`); Halt takes it off.
     pub front: Front,
     /// The country whose border the front runs along; `None` for every
     /// country at war with the owner. A front against a country at peace
@@ -108,6 +108,10 @@ pub struct Division {
     /// fight there, the division stays where it is.
     #[serde(default)]
     pub attack_only: bool,
+    /// Carrying out a player's order: the front AI leaves it alone (front
+    /// assignment kept) until the order is done and its path is empty.
+    #[serde(default)]
+    pub manual: bool,
     /// Broken and falling back to `path[0]` at normal speed. A retreating
     /// division can't be attacked and takes no orders; it is lost only if
     /// the enemy captures the province it falls back to first.
@@ -190,6 +194,7 @@ impl Units {
             front: Front::Hold,
             front_against: None,
             attack_only: false,
+            manual: false,
             retreating: false,
         });
         id
@@ -261,6 +266,14 @@ impl Units {
         d.path = vec![target];
         d.attack_only = true;
         true
+    }
+
+    /// Marks a division as carrying out a player's order (see
+    /// [`Division::manual`]).
+    pub fn set_manual(&mut self, id: DivisionId) {
+        if let Some(d) = self.divisions.iter_mut().find(|d| d.id == id) {
+            d.manual = !d.path.is_empty();
+        }
     }
 
     /// Puts a division on the front against every enemy.
@@ -646,6 +659,10 @@ impl Units {
         for (d, fought) in self.divisions.iter_mut().zip(&in_combat) {
             if !fought {
                 d.org = (d.org + ORG_REGEN).min(MAX_ORG);
+            }
+            // Order done (arrived, or stopped): back to the front AI.
+            if d.path.is_empty() {
+                d.manual = false;
             }
         }
         self.divisions.retain(|d| d.strength > 0.0);

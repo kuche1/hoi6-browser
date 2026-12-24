@@ -109,21 +109,25 @@ impl Game {
                 target,
                 append,
             } => {
+                // Divisions keep their front; the front AI leaves them be
+                // until they get there (see `Division::manual`).
                 for id in self.own(country, ids) {
-                    self.units.set_front(id, Front::Off);
-                    if append {
+                    let ordered = if append {
                         self.units
-                            .order_move_append(&self.map, &self.diplomacy, id, target);
+                            .order_move_append(&self.map, &self.diplomacy, id, target)
                     } else {
                         self.units
-                            .order_move(&self.map, &self.diplomacy, id, target);
+                            .order_move(&self.map, &self.diplomacy, id, target)
+                    };
+                    if ordered {
+                        self.units.set_manual(id);
                     }
                 }
             }
             Command::Attack { ids, target } => {
                 for id in self.own(country, ids) {
                     if self.units.order_attack(&self.diplomacy, id, target) {
-                        self.units.set_front(id, Front::Off);
+                        self.units.set_manual(id);
                     }
                 }
             }

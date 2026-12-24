@@ -654,6 +654,9 @@ fn draw_selection_panel(
     for d in listed.iter().take(MAX_ROWS) {
         let orders = if d.retreating {
             "Retreating".to_owned()
+        } else if d.manual && d.front != Front::Off {
+            // On a front, but carrying out the player's order first.
+            "Front (Manual)".to_owned()
         } else if units.is_attacking(diplomacy, d) {
             "Attacking".to_owned()
         } else if d.front == Front::Attack {

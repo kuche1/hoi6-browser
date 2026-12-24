@@ -153,6 +153,7 @@ fn run_country(
         .filter(|d| {
             d.owner == country
                 && (mode == Mode::Ai || (d.front != Front::Off && d.front_against == against))
+                && !d.manual
                 && !d.retreating
                 && !units.is_attacking(diplomacy, d)
                 && !d.path.last().is_some_and(|&dest| is_enemy(dest))
@@ -267,6 +268,7 @@ fn run_country(
         .filter(|d| {
             d.owner == country
                 && (mode == Mode::Ai || (d.front == Front::Attack && d.front_against == against))
+                && !d.manual
                 && d.path.is_empty()
                 && d.org >= ATTACK_MIN_ORG
                 && (wanted.contains_key(&d.pos) || allied_front.contains(&d.pos))
@@ -518,6 +520,22 @@ mod tests {
         units2.set_front(on_border, Front::Hold);
         run(&mut units2, &map, &diplomacy, &[a]);
         assert!(units2.get(on_border).unwrap().path.is_empty(), "no attack");
+    }
+
+    #[test]
+    fn front_ai_leaves_manual_orders_alone() {
+        // A front division the player sends back home keeps its front but
+        // isn't pulled back to the border until it gets there.
+        let (map, a, _, diplomacy) = setup();
+        let mut units = Units::default();
+        let id = units.add(a, HexCoord::new(1, 0));
+        units.set_front(id, Front::Hold);
+        assert!(units.order_move(&map, &diplomacy, id, HexCoord::new(0, 0)));
+        units.set_manual(id);
+        run(&mut units, &map, &diplomacy, &[a]);
+        let d = units.get(id).unwrap();
+        assert_eq!(d.path, vec![HexCoord::new(0, 0)]);
+        assert_eq!(d.front, Front::Hold);
     }
 
     #[test]
