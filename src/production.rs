@@ -3,8 +3,10 @@
 //! Each country's provinces produce industry every hour. A share of it
 //! (set per country, the "reinforce share") refills lost strength of its
 //! divisions; the rest, plus whatever reinforcement didn't need, trains
-//! new divisions without pause. Every `DIVISION_COST` points of training
-//! finishes a division, which appears at the capital.
+//! new divisions without pause. A division costs `DIVISION_COST` at full
+//! strength; each country picks how equipped (from `MIN_DEPLOY_STRENGTH`)
+//! new ones are, paying for that much. Finished divisions appear at the
+//! capital.
 
 use std::collections::HashMap;
 
@@ -37,6 +39,8 @@ fn rural_weight(terrain: Terrain) -> f32 {
 
 /// Reinforce share countries start with.
 pub const DEFAULT_REINFORCE_SHARE: f32 = 0.6;
+/// Lowest share of full strength new divisions may be deployed at.
+pub const MIN_DEPLOY_STRENGTH: f32 = 0.3;
 
 #[derive(Serialize, Deserialize)]
 pub struct Production {
@@ -46,6 +50,10 @@ pub struct Production {
     reinforce_share: HashMap<CountryId, f32>,
     /// Front assignment of each country's newly trained divisions.
     new_front: HashMap<CountryId, Front>,
+    /// Share of full strength (`MIN_DEPLOY_STRENGTH..=1`) each country's
+    /// new divisions are deployed at.
+    #[serde(default)]
+    deploy_strength: HashMap<CountryId, f32>,
     capitals: HashMap<CountryId, HexCoord>,
     /// Industry per day of each country, indexed like `Map::countries`.
     industry: Vec<f32>,
@@ -61,6 +69,7 @@ impl Production {
             progress: HashMap::new(),
             reinforce_share: HashMap::new(),
             new_front: HashMap::new(),
+            deploy_strength: HashMap::new(),
             capitals,
             industry: industry_per_day(map),
         }
@@ -70,7 +79,7 @@ impl Production {
         self.industry.get(country.index()).copied().unwrap_or(0.0)
     }
 
-    /// Industry put into the next division so far (out of `DIVISION_COST`).
+    /// Industry put into the next division so far (out of `division_cost`).
     pub fn progress(&self, country: CountryId) -> f32 {
         self.progress.get(&country).copied().unwrap_or(0.0)
     }
@@ -84,6 +93,21 @@ impl Production {
 
     pub fn set_reinforce_share(&mut self, country: CountryId, share: f32) {
         self.reinforce_share.insert(country, share.clamp(0.0, 1.0));
+    }
+
+    /// Share of full strength `country`'s new divisions are deployed at.
+    pub fn deploy_strength(&self, country: CountryId) -> f32 {
+        self.deploy_strength.get(&country).copied().unwrap_or(1.0)
+    }
+
+    pub fn set_deploy_strength(&mut self, country: CountryId, share: f32) {
+        self.deploy_strength
+            .insert(country, share.clamp(MIN_DEPLOY_STRENGTH, 1.0));
+    }
+
+    /// Industry `country`'s next division costs, at its deploy strength.
+    pub fn division_cost(&self, country: CountryId) -> f32 {
+        DIVISION_COST * self.deploy_strength(country)
     }
 
     /// Front newly trained divisions of `country` join (holding by default).
@@ -108,7 +132,8 @@ impl Production {
         if units.has_damaged(country) {
             per_hour *= 1.0 - self.reinforce_share(country);
         }
-        (per_hour > 0.0).then(|| (DIVISION_COST - self.progress(country)) / per_hour)
+        let left = (self.division_cost(country) - self.progress(country)).max(0.0);
+        (per_hour > 0.0).then(|| left / per_hour)
     }
 
     /// One hour of production for every country.
@@ -126,17 +151,19 @@ impl Production {
                 0.0
             };
 
+            let strength = self.deploy_strength(id);
+            let cost = self.division_cost(id);
             let progress = self.progress.entry(id).or_default();
             *progress += per_hour - used;
-            if *progress < DIVISION_COST {
+            if *progress < cost {
                 continue;
             }
             match deploy_site(map, self.capitals.get(&id).copied(), id) {
                 Some(at) => {
-                    let new = units.add(id, at);
+                    let new = units.add_with_strength(id, at, strength * MAX_STRENGTH);
                     let front = self.new_front.get(&id).copied().unwrap_or(Front::Hold);
                     units.set_front(new, front);
-                    *progress -= DIVISION_COST;
+                    *progress -= cost;
                 }
                 // No land left: nothing can be trained.
                 None => *progress = 0.0,
@@ -295,6 +322,19 @@ puppp
         p.set_reinforce_share(a, 1.0);
         p.tick(&map, &mut units);
         assert!((p.progress(a) - p.industry(a) / 24.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn under_equipped_divisions_cost_less() {
+        let (map, a, _) = setup();
+        let mut p = Production::new(&map);
+        let mut units = Units::default();
+        p.set_deploy_strength(a, 0.5);
+        p.add_captured(a, 0.5 * MAX_STRENGTH);
+        p.tick(&map, &mut units);
+        assert_eq!(units.iter().next().unwrap().strength, 0.5 * MAX_STRENGTH);
+        p.set_deploy_strength(a, 0.0);
+        assert_eq!(p.deploy_strength(a), MIN_DEPLOY_STRENGTH);
     }
 
     #[test]

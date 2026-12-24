@@ -676,7 +676,7 @@ fn draw_production(
 ) -> Vec<Command> {
     let mut commands = Vec::new();
     const W: f32 = 380.0;
-    const H: f32 = 144.0;
+    const H: f32 = 182.0;
     let x = screen_width() - W;
     let y = 92.0;
     ui.panel(Rect::new(x, y, W, H));
@@ -694,7 +694,7 @@ fn draw_production(
         None => "No industry".to_owned(),
     };
     draw_text(&status, x + 10.0, y + 46.0, 18.0, LIGHTGRAY);
-    let fraction = (production.progress(player) / production::DIVISION_COST).clamp(0.0, 1.0);
+    let fraction = (production.progress(player) / production.division_cost(player)).clamp(0.0, 1.0);
     let bar = Rect::new(x + 10.0, y + 54.0, W - 20.0, 6.0);
     draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
     let amber = Color::new(0.95, 0.7, 0.2, 1.0);
@@ -729,13 +729,32 @@ fn draw_production(
         commands.push(Command::SetReinforceShare(new_share));
     }
 
+    // How equipped new divisions are when deployed: the slider's track
+    // runs from the minimum to full, in steps of 5%.
+    let deploy = production.deploy_strength(player);
+    let min = production::MIN_DEPLOY_STRENGTH;
+    let text = format!("Deploy new divisions at {:.0}% strength", deploy * 100.0);
+    draw_text(&text, x + 10.0, y + 118.0, 18.0, LIGHTGRAY);
+    let track = (deploy - min) / (1.0 - min);
+    let new_track = ui.slider(
+        "deploy",
+        Rect::new(x + 14.0, y + 128.0, W - 28.0, 6.0),
+        track,
+    );
+    if new_track != track {
+        let new_deploy = ((min + new_track * (1.0 - min)) * 20.0).round() / 20.0;
+        if new_deploy != deploy {
+            commands.push(Command::SetDeployStrength(new_deploy));
+        }
+    }
+
     // Which front newly trained divisions join; click to switch.
     let front = production.new_front(player);
     let label = match front {
         Front::Attack => "New divisions: attack front",
         _ => "New divisions: hold front",
     };
-    if ui.button(Rect::new(x + 10.0, y + 108.0, W - 20.0, 28.0), label) {
+    if ui.button(Rect::new(x + 10.0, y + 146.0, W - 20.0, 28.0), label) {
         let other = if front == Front::Attack {
             Front::Hold
         } else {

@@ -36,6 +36,8 @@ pub enum Command {
         against: Option<CountryId>,
     },
     SetReinforceShare(f32),
+    /// Share of full strength new divisions are deployed at.
+    SetDeployStrength(f32),
     SetNewFront(Front),
     /// Declare war: it starts after [`crate::diplomacy::WAR_DELAY_HOURS`].
     DeclareWar(CountryId),
@@ -119,6 +121,11 @@ impl Game {
                 if share.is_finite() {
                     self.production
                         .set_reinforce_share(country, share.clamp(0.0, 1.0));
+                }
+            }
+            Command::SetDeployStrength(share) => {
+                if share.is_finite() {
+                    self.production.set_deploy_strength(country, share);
                 }
             }
             Command::SetNewFront(front) => self.production.set_new_front(country, front),

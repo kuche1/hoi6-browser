@@ -11,9 +11,12 @@ use crate::diplomacy::Diplomacy;
 use crate::hex::HexCoord;
 use crate::map::{CountryId, HEX_SIZE, Map, Terrain};
 
-/// Provinces per starting division, and the limits on how many a country gets.
-const PROVINCES_PER_DIVISION: usize = 12;
-const MAX_START_DIVISIONS: usize = 24;
+/// Strength starting divisions have: under-manned, to be reinforced.
+const START_STRENGTH: f32 = 0.8 * MAX_STRENGTH;
+/// Provinces per full division's worth of starting strength, and the most
+/// a country gets: under-manned divisions come in larger numbers.
+const PROVINCES_PER_FULL_DIVISION: f32 = 12.0;
+const MAX_FULL_START_DIVISIONS: f32 = 24.0;
 
 pub const MAX_ORG: f32 = 60.0;
 pub const MAX_STRENGTH: f32 = 100.0;
@@ -150,15 +153,22 @@ impl Units {
                 .filter(|p| p.owner == Some(country))
                 .map(|p| p.coord)
                 .collect();
-            let count = (land.len() / PROVINCES_PER_DIVISION).clamp(1, MAX_START_DIVISIONS);
+            let per_full = MAX_STRENGTH / START_STRENGTH;
+            let full = (land.len() as f32 / PROVINCES_PER_FULL_DIVISION).min(MAX_FULL_START_DIVISIONS);
+            let count = ((full * per_full) as usize).max(1);
             for pos in spread_out(&land, count) {
-                units.add(country, pos);
+                units.add_with_strength(country, pos, START_STRENGTH);
             }
         }
         units
     }
 
     pub fn add(&mut self, owner: CountryId, pos: HexCoord) -> DivisionId {
+        self.add_with_strength(owner, pos, MAX_STRENGTH)
+    }
+
+    /// A new division with `strength` (of `MAX_STRENGTH`) to start with.
+    pub fn add_with_strength(&mut self, owner: CountryId, pos: HexCoord, strength: f32) -> DivisionId {
         let id = DivisionId(self.next_id);
         self.next_id += 1;
         let next = self.next_number.entry(owner).or_insert(1);
@@ -172,7 +182,7 @@ impl Units {
             path: Vec::new(),
             progress: 0,
             org: MAX_ORG,
-            strength: MAX_STRENGTH,
+            strength: strength.clamp(0.0, MAX_STRENGTH),
             front: Front::Hold,
             front_against: None,
             retreating: false,
@@ -1527,6 +1537,7 @@ pppp
         let units = Units::spawn_initial(&map);
         assert_eq!(units.divisions.iter().filter(|d| d.owner == a).count(), 1);
         assert_eq!(units.divisions.iter().filter(|d| d.owner == b).count(), 1);
+        assert!(units.divisions.iter().all(|d| d.strength == START_STRENGTH));
     }
 
     #[test]
