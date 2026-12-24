@@ -15,6 +15,7 @@ mod js {
     #[link(wasm_import_module = "env")]
     unsafe extern "C" {
         pub fn net_connect();
+        pub fn net_disconnect();
         pub fn net_state() -> i32;
         pub fn net_send(ptr: *const u8, len: u32);
         pub fn net_recv_len() -> i32;
@@ -24,7 +25,7 @@ mod js {
     /// Lets the JS plugin check it matches this code.
     #[unsafe(no_mangle)]
     pub extern "C" fn hoi6_net_crate_version() -> u32 {
-        1
+        2
     }
 }
 
@@ -33,6 +34,14 @@ pub fn connect() {
     #[cfg(target_arch = "wasm32")]
     unsafe {
         js::net_connect()
+    }
+}
+
+/// Closes the connection, dropping anything not yet received.
+pub fn disconnect() {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        js::net_disconnect()
     }
 }
 

@@ -16,7 +16,7 @@
         var net = { ws: null, state: 2, inbox: [] };
         miniquad_add_plugin({
             name: "hoi6_net",
-            version: 1,
+            version: 2,
             register_plugin: function (importObject) {
                 importObject.env.net_connect = function () {
                     var url = new URL("ws", location.href);
@@ -29,6 +29,15 @@
                     net.ws.onclose = function () { net.state = 2; };
                     net.ws.onerror = function () { net.state = 2; };
                     net.ws.onmessage = function (e) { net.inbox.push(new Uint8Array(e.data)); };
+                };
+                importObject.env.net_disconnect = function () {
+                    if (net.ws) {
+                        net.ws.onclose = net.ws.onerror = net.ws.onmessage = null;
+                        net.ws.close();
+                        net.ws = null;
+                    }
+                    net.state = 2;
+                    net.inbox = [];
                 };
                 importObject.env.net_state = function () { return net.state; };
                 importObject.env.net_send = function (ptr, len) {

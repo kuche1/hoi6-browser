@@ -1260,13 +1260,22 @@ async fn join_multiplayer(ui: &mut Ui) -> Option<(Game, You)> {
                 return None;
             }
         } else if host == Some(true) {
-            let rows: Vec<(String, String)> = SCENARIOS
+            let mut rows: Vec<(String, String)> = SCENARIOS
                 .iter()
                 .map(|s| (s.name.to_owned(), s.description.to_owned()))
                 .collect();
+            rows.push(back[0].clone());
             let note = "You are the host: you choose the map and set the speed";
-            if let Some(i) = draw_menu(ui, "Choose a map for everyone", &rows, Some(note)) {
-                net::send(&protocol::encode(&ClientMsg::ChooseMap(i)));
+            match draw_menu(ui, "Choose a map for everyone", &rows, Some(note)) {
+                Some(i) if i < SCENARIOS.len() => {
+                    net::send(&protocol::encode(&ClientMsg::ChooseMap(i)));
+                }
+                Some(_) => {
+                    // Leaving lets the server pass hosting to someone else.
+                    net::disconnect();
+                    return None;
+                }
+                None => {}
             }
         } else {
             let title = if host.is_some() {
@@ -1274,7 +1283,10 @@ async fn join_multiplayer(ui: &mut Ui) -> Option<(Game, You)> {
             } else {
                 "Connecting..."
             };
-            draw_menu(ui, title, &[], None);
+            if draw_menu(ui, title, &back, None).is_some() {
+                net::disconnect();
+                return None;
+            }
         }
         next_frame().await;
     }
