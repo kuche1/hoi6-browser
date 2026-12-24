@@ -1023,13 +1023,13 @@ fn draw_production(
         if new_share != share {
             commands.push(Command::SetReinforceShare(new_share));
         }
-        // The ends of the bar. At full strength the split isn't used: both
-        // shares struck through, with what happens instead after them.
-        let ty = y + 72.0;
+        // Under the bar: each end's share, then what it produces. At full
+        // strength the split isn't used: the planned numbers are struck
+        // through, with what really happens after them.
         let width = |t: &str| measure_text(t, None, 18, 1.0).width;
-        // Draws `parts` left to right from `px`, striking through the ones
-        // marked; returns the width used.
-        let draw_parts = |px: f32, parts: &[(&str, bool)], color: Color| {
+        // Draws `parts` in a line starting at `px`, striking through the
+        // ones marked.
+        let draw_parts = |px: f32, ty: f32, parts: &[(&str, bool)], color: Color| {
             let mut cx = px;
             for &(text, strike) in parts {
                 draw_text(text, cx, ty, 18.0, color);
@@ -1039,28 +1039,38 @@ fn draw_production(
                 cx += width(text);
             }
         };
-        let (left, right): (Vec<(&str, bool)>, Vec<(&str, bool)>) = if all_full {
-            (
-                vec![("Reinforce ", false), (&percent, true), (" 0%", false)],
-                vec![("Train ", false), (&train_percent, true), (" 100%", false)],
-            )
-        } else {
-            (
-                vec![("Reinforce ", false), (&percent, false)],
-                vec![("Train ", false), (&train_percent, false)],
-            )
+        // `left` from the left edge, `right` ending at the right edge.
+        let line = |ty: f32, left: &[(&str, bool)], right: &[(&str, bool)]| {
+            draw_parts(x + 10.0, ty, left, reinforce_color);
+            let right_w: f32 = right.iter().map(|(t, _)| width(t)).sum();
+            draw_parts(x + W - 10.0 - right_w, ty, right, amber);
         };
-        draw_parts(x + 10.0, &left, reinforce_color);
-        let right_w: f32 = right.iter().map(|(t, _)| width(t)).sum();
-        draw_parts(x + W - 10.0 - right_w, &right, amber);
-        // What each share produces; nothing to reinforce at full strength.
-        let reinforced = if all_full {
-            "Full strength".to_owned()
+        let planned_reinforce = format!("{:.1} / day", guns * share);
+        let planned_train = format!("{:.1} / day", guns * (1.0 - share));
+        let actual_reinforce = format!("{reinforcing:.1} / day");
+        if all_full {
+            line(
+                y + 72.0,
+                &[("Reinforce ", false), (&percent, true), (" 0%", false)],
+                &[("Train ", false), (&train_percent, true), (" 100%", false)],
+            );
+            line(
+                y + 94.0,
+                &[(&planned_reinforce, true), (" ", false), (&actual_reinforce, false)],
+                &[(&planned_train, true), (" ", false), (&training, false)],
+            );
+            // Why: on the total's line.
+            let note = "Army at Full Strength";
+            let w = width(note);
+            draw_text(note, x + W - 10.0 - w, y + 24.0, 18.0, GRAY);
         } else {
-            format!("{reinforcing:.1} / day")
-        };
-        row(&reinforced, "", y + 94.0, reinforce_color);
-        row("", &training, y + 94.0, amber);
+            line(
+                y + 72.0,
+                &[("Reinforce ", false), (&percent, false)],
+                &[("Train ", false), (&train_percent, false)],
+            );
+            line(y + 94.0, &[(&actual_reinforce, false)], &[(&training, false)]);
+        }
     }
 
     // Logistics: how far the army is from full strength, and how long
