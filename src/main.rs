@@ -1130,7 +1130,9 @@ fn draw_country_panel(
 /// `text` in title case for a button: every word capitalized except
 /// short connecting words and units ("in", "h", ...).
 fn title_case(text: &str) -> String {
-    const SMALL: [&str; 9] = ["a", "an", "and", "as", "at", "in", "of", "on", "h"];
+    const SMALL: [&str; 13] = [
+        "a", "an", "and", "as", "at", "for", "in", "of", "on", "the", "to", "with", "h",
+    ];
     text.split(' ')
         .enumerate()
         .map(|(i, word)| {
@@ -1309,8 +1311,8 @@ fn draw_menu(
             chosen = Some(i);
         }
         let name_y = if detail.is_empty() { 40.0 } else { 28.0 };
-        draw_text(name, row.x + 16.0, row.y + name_y, 24.0, WHITE);
-        draw_text(detail, row.x + 16.0, row.y + 50.0, 18.0, LIGHTGRAY);
+        draw_text(&title_case(name), row.x + 16.0, row.y + name_y, 24.0, WHITE);
+        draw_text(&title_case(detail), row.x + 16.0, row.y + 50.0, 18.0, LIGHTGRAY);
     }
     chosen
 }
