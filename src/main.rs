@@ -716,7 +716,7 @@ fn draw_production(
             draw_line(px - 1.0, ty - 5.0, px + width(old) + 1.0, ty - 5.0, 1.5, color);
             draw_text(after, px + width(old), ty, 18.0, color);
         };
-        struck("Reinforce ", &percent, " (full strength)", y + 48.0, GRAY);
+        struck("Reinforce ", &percent, " 0% (full strength)", y + 48.0, GRAY);
         row("", &format!("{reinforcing:.1} / day"), y + 48.0, GRAY);
         struck("Train ", &train_percent, " 100%", y + 70.0, amber);
         row("", &training, y + 70.0, amber);
