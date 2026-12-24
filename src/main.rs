@@ -899,12 +899,44 @@ fn draw_production(
         group("Input", y + 32.0, y + 100.0);
         row("Total", &format!("{industry:.1} / day"), y + 48.0, WHITE);
         row("Land", &format!("{:.1} / day", industry - from_factories), y + 70.0, LIGHTGRAY);
+        let mouse = Vec2::from(mouse_position());
+        let land_row = Rect::new(x + 4.0, y + 55.0, W - 8.0, 22.0);
+        if land_row.contains(mouse) {
+            let (urban, rural) = production::land_sources(map, player);
+            let tip = format!(
+                "Urban tiles: {u:.0} / day each\n\
+                 Other tiles count by terrain: plains 1,\n\
+                 forest and hills 0.5, marsh, desert and\n\
+                 mountains 0.2. Rural industry is {r:.0} x the\n\
+                 square root of the total, so each extra\n\
+                 tile adds less than the one before.\n\
+                 \n\
+                 Yours: {urban} urban = {:.1} / day,\n\
+                 rural {rural:.1} -> {:.1} / day",
+                urban as f32 * production::URBAN_INDUSTRY,
+                rural.sqrt() * production::RURAL_INDUSTRY,
+                u = production::URBAN_INDUSTRY,
+                r = production::RURAL_INDUSTRY,
+            );
+            ui.tooltip(&tip, land_row);
+        }
         row(
             &format!("{count} factor{plural} (+{:.0} / day each)", production::FACTORY_INDUSTRY),
             &format!("{from_factories:.1} / day"),
             y + 92.0,
             LIGHTGRAY,
         );
+        let factory_row = Rect::new(x + 4.0, y + 77.0, W - 8.0, 22.0);
+        if factory_row.contains(mouse) {
+            let tip = format!(
+                "Each factory adds +{:.0} industry / day.\n\
+                 Build them with the Factories share below;\n\
+                 they stand on the land, so whoever holds\n\
+                 the province gets them.",
+                production::FACTORY_INDUSTRY
+            );
+            ui.tooltip(&tip, factory_row);
+        }
         // Where it goes: new factories or guns.
         let factory_share = production.factory_share(player);
         group("Output", y + 144.0, y + 262.0);

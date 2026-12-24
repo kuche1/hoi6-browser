@@ -28,10 +28,10 @@ pub const DIVISION_COST: f32 = 2000.0;
 /// strength costs as much as a new division.
 const STRENGTH_COST: f32 = DIVISION_COST / MAX_STRENGTH;
 /// Industry per day from each urban province...
-const URBAN_INDUSTRY: f32 = 10.0;
+pub const URBAN_INDUSTRY: f32 = 10.0;
 /// ...plus this times the square root of the country's weighted rural
 /// land, so huge countries don't out-produce industrial ones.
-const RURAL_INDUSTRY: f32 = 3.0;
+pub const RURAL_INDUSTRY: f32 = 3.0;
 
 /// How much a rural province counts toward rural industry.
 fn rural_weight(terrain: Terrain) -> f32 {
@@ -423,6 +423,21 @@ impl Production {
 
 /// Industry per day of every country's land (without factories), from
 /// one pass over the map.
+/// `country`'s urban provinces and weighted rural land (see
+/// [`rural_weight`]), which its land industry comes from.
+pub fn land_sources(map: &Map, country: CountryId) -> (u32, f32) {
+    map.provinces()
+        .iter()
+        .filter(|p| p.owner == Some(country))
+        .fold((0, 0.0), |(urban, rural), p| {
+            if p.terrain == Terrain::Urban {
+                (urban + 1, rural)
+            } else {
+                (urban, rural + rural_weight(p.terrain))
+            }
+        })
+}
+
 fn industry_per_day(map: &Map) -> Vec<f32> {
     let n = map.countries().count();
     let mut urban = vec![0.0_f32; n];

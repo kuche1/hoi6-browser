@@ -172,15 +172,25 @@ impl Ui {
 
 /// A small label next to `anchor`: above it in the bottom half of the
 /// screen, below it in the top half, kept inside the screen sideways.
+/// One line per `\n` in `text`.
 fn draw_tooltip(text: &str, anchor: Rect) {
-    let w = measure_text(text, None, 18, 1.0).width + 16.0;
+    const LINE_H: f32 = 22.0;
+    let lines: Vec<&str> = text.lines().collect();
+    let w = lines
+        .iter()
+        .map(|l| measure_text(l, None, 18, 1.0).width)
+        .fold(0.0, f32::max)
+        + 16.0;
+    let h = lines.len() as f32 * LINE_H + 4.0;
     let x = anchor.x.min(screen_width() - w - 4.0).max(0.0);
     let y = if anchor.y > screen_height() / 2.0 {
-        anchor.y - 30.0
+        anchor.y - h - 4.0
     } else {
         anchor.bottom() + 4.0
     };
-    draw_rectangle(x, y, w, 26.0, Color::new(0.08, 0.08, 0.08, 0.95));
-    draw_rectangle_lines(x, y, w, 26.0, 1.0, LIGHTGRAY);
-    draw_text(text, x + 8.0, y + 18.0, 18.0, WHITE);
+    draw_rectangle(x, y, w, h, Color::new(0.08, 0.08, 0.08, 0.95));
+    draw_rectangle_lines(x, y, w, h, 1.0, LIGHTGRAY);
+    for (i, line) in lines.iter().enumerate() {
+        draw_text(line, x + 8.0, y + 18.0 + i as f32 * LINE_H, 18.0, WHITE);
+    }
 }
