@@ -96,6 +96,11 @@ pub struct Division {
     /// Front assignment; every division starts holding the front, and
     /// manual orders take it off.
     pub front: Front,
+    /// The country whose border the front runs along; `None` for every
+    /// country at war with the owner. A front against a country at peace
+    /// is only held, never attacked across.
+    #[serde(default)]
+    pub front_against: Option<CountryId>,
     /// Broken and falling back to `path[0]` at normal speed. A retreating
     /// division can't be attacked and takes no orders; it is lost only if
     /// the enemy captures the province it falls back to first.
@@ -169,6 +174,7 @@ impl Units {
             org: MAX_ORG,
             strength: MAX_STRENGTH,
             front: Front::Hold,
+            front_against: None,
             retreating: false,
         });
         id
@@ -219,9 +225,17 @@ impl Units {
         true
     }
 
+    /// Puts a division on the front against every enemy.
     pub fn set_front(&mut self, id: DivisionId, front: Front) {
+        self.set_front_against(id, front, None);
+    }
+
+    /// Puts a division on the front along the border with `against`
+    /// (`None`: every country at war with its owner).
+    pub fn set_front_against(&mut self, id: DivisionId, front: Front, against: Option<CountryId>) {
         if let Some(d) = self.divisions.iter_mut().find(|d| d.id == id) {
             d.front = front;
+            d.front_against = against;
         }
     }
 

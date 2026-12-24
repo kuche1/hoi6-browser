@@ -79,6 +79,9 @@ async fn main() {
     let mut right_press: Option<Vec2> = None;
     // Where the left button went down on the map, for box selection.
     let mut left_press: Option<Vec2> = None;
+    // Set by F/G (or the panel's buttons): the next click on a country
+    // puts the selected divisions on the front along its border.
+    let mut picking_front: Option<Front> = None;
 
     loop {
         ui.begin_frame();
@@ -114,7 +117,25 @@ async fn main() {
         ))
         .filter(|c| map.get(*c).is_some() && !ui.mouse_over());
 
-        if is_mouse_button_pressed(MouseButton::Left) && !ui.mouse_over() {
+        if selection.selected().is_empty() {
+            picking_front = None;
+        }
+        let picked_front = picking_front.filter(|_| {
+            is_mouse_button_pressed(MouseButton::Left) && !ui.mouse_over()
+        });
+        if let (Some(front), Phase::Playing { player }) = (picked_front, &phase) {
+            // A foreign country's land: the front along its border. Anywhere
+            // else just cancels.
+            let against = hovered.and_then(|c| map.owner_at(c)).filter(|o| o != player);
+            if let Some(against) = against {
+                commands.push(Command::SetFront {
+                    ids: selection.selected().to_vec(),
+                    front,
+                    against: Some(against),
+                });
+            }
+            picking_front = None;
+        } else if is_mouse_button_pressed(MouseButton::Left) && !ui.mouse_over() {
             left_press = Some(mouse);
             selected = hovered;
             match &mut phase {
@@ -170,24 +191,23 @@ async fn main() {
         if is_key_pressed(KeyCode::H) {
             commands.push(Command::Halt { ids: ids.clone() });
         }
-        // F hands the selected divisions to the front: they spread along
-        // the borders with enemies automatically (see `ai::run`). G does
-        // the same, and they also attack.
+        // F hands the selected divisions to the front: click a country and
+        // they spread along the border with it automatically (see
+        // `ai::run`); F twice, along the borders with every enemy. G does
+        // the same, and they also attack once at war.
         if is_key_pressed(KeyCode::F) {
-            commands.push(Command::SetFront {
-                ids: ids.clone(),
-                front: Front::Hold,
-            });
+            pick_front(&mut picking_front, &mut commands, &ids, Front::Hold);
         }
         if is_key_pressed(KeyCode::G) {
-            commands.push(Command::SetFront {
-                ids: ids.clone(),
-                front: Front::Attack,
-            });
+            pick_front(&mut picking_front, &mut commands, &ids, Front::Attack);
         }
         if is_key_pressed(KeyCode::Escape) {
-            selection.clear();
-            selected = None;
+            if picking_front.is_some() {
+                picking_front = None;
+            } else {
+                selection.clear();
+                selected = None;
+            }
         }
 
         // Right click (not drag) orders the selected divisions to move.
@@ -251,12 +271,20 @@ async fn main() {
         clear_background(Color::from_rgba(20, 30, 45, 255));
         map.draw(&camera, mode, selected, hovered, highlight);
         if let Some(player) = player {
-            draw_front_line(map, &game.diplomacy, &camera, player);
+            draw_front_line(map, &game.diplomacy, units, &camera, player);
         }
         units.draw(map, &game.diplomacy, &camera, selection.selected(), player);
         if let Some(r) = drag_box.filter(|_| player.is_some()) {
             draw_rectangle(r.x, r.y, r.w, r.h, Color::new(1.0, 1.0, 0.3, 0.12));
             draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.5, YELLOW);
+        }
+        if let Some(front) = picking_front {
+            let (key, verb) = match front {
+                Front::Attack => ("G", "to attack"),
+                _ => ("F", "to hold the border with"),
+            };
+            let hint = format!("Click a country {verb}  ({key}: all enemies)");
+            draw_tooltip(&hint, Rect::new(mouse.x + 16.0, mouse.y + 8.0, 0.0, 16.0));
         }
         draw_info(&mut ui, &game, &session, &phase, selected);
         if let Some(player) = player {
@@ -266,7 +294,7 @@ async fn main() {
                 Some(SelectionClick::Row(id)) => selection.click_row(id, shift_down()),
                 Some(SelectionClick::Halt) => commands.push(Command::Halt { ids }),
                 Some(SelectionClick::Front(front)) => {
-                    commands.push(Command::SetFront { ids, front });
+                    pick_front(&mut picking_front, &mut commands, &ids, front);
                 }
                 Some(SelectionClick::Halve(top)) => selection.halve(top),
                 None => {}
@@ -448,13 +476,60 @@ fn draw_province_panel(ui: &mut Ui, map: &Map, p: &map::Province) {
     }
 }
 
-/// The player's borders with countries they are at war with, in red.
-fn draw_front_line(map: &Map, diplomacy: &Diplomacy, camera: &Camera, player: CountryId) {
+/// The player's borders with countries they are at war with, in red, and
+/// with countries at peace that their divisions hold a front against, in
+/// orange.
+fn draw_front_line(
+    map: &Map,
+    diplomacy: &Diplomacy,
+    units: &Units,
+    camera: &Camera,
+    player: CountryId,
+) {
     let red = Color::new(0.9, 0.1, 0.1, 0.9);
+    let orange = Color::new(1.0, 0.6, 0.1, 0.9);
     let thickness = (3.0 * camera.zoom).clamp(2.0, 5.0);
-    for (a, b) in map.front_edges(player, |o| diplomacy.at_war(player, o)) {
-        let (a, b) = (camera.world_to_screen(a), camera.world_to_screen(b));
-        draw_line(a.x, a.y, b.x, b.y, thickness, red);
+    let faced: Vec<CountryId> = units
+        .iter()
+        .filter(|d| d.owner == player && d.front != Front::Off)
+        .filter_map(|d| d.front_against)
+        .collect();
+    let lines = [
+        (red, map.front_edges(player, |o| diplomacy.at_war(player, o))),
+        (
+            orange,
+            map.front_edges(player, |o| !diplomacy.at_war(player, o) && faced.contains(&o)),
+        ),
+    ];
+    for (color, edges) in lines {
+        for (a, b) in edges {
+            let (a, b) = (camera.world_to_screen(a), camera.world_to_screen(b));
+            draw_line(a.x, a.y, b.x, b.y, thickness, color);
+        }
+    }
+}
+
+/// F/G or a front button: starts picking the country to put the selected
+/// divisions on the front against; pressed again while picking, the
+/// front against every enemy.
+fn pick_front(
+    picking: &mut Option<Front>,
+    commands: &mut Vec<Command>,
+    ids: &[DivisionId],
+    front: Front,
+) {
+    if ids.is_empty() {
+        return;
+    }
+    if *picking == Some(front) {
+        commands.push(Command::SetFront {
+            ids: ids.to_vec(),
+            front,
+            against: None,
+        });
+        *picking = None;
+    } else {
+        *picking = Some(front);
     }
 }
 
@@ -551,8 +626,8 @@ fn draw_selection_panel(
     }
     let buttons = [
         ("Halt", "Stop moving (H)", SelectionClick::Halt),
-        ("Front", "Hold the front line (F)", SelectionClick::Front(Front::Hold)),
-        ("Attack", "Attack along the front (G)", SelectionClick::Front(Front::Attack)),
+        ("Front", "Hold the border with a country (F)", SelectionClick::Front(Front::Hold)),
+        ("Attack", "Attack across the border with a country (G)", SelectionClick::Front(Front::Attack)),
         ("Top half", "Keep the top half (S)", SelectionClick::Halve(true)),
         ("Bot half", "Keep the bottom half (D)", SelectionClick::Halve(false)),
     ];

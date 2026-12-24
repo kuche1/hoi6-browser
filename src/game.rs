@@ -28,9 +28,12 @@ pub enum Command {
     Halt {
         ids: Vec<DivisionId>,
     },
+    /// Hand divisions to the front along the border with `against`
+    /// (`None`: every enemy).
     SetFront {
         ids: Vec<DivisionId>,
         front: Front,
+        against: Option<CountryId>,
     },
     SetReinforceShare(f32),
     SetNewFront(Front),
@@ -103,9 +106,10 @@ impl Game {
                     self.units.set_front(id, Front::Off);
                 }
             }
-            Command::SetFront { ids, front } => {
+            Command::SetFront { ids, front, against } => {
+                let against = against.filter(|&c| c != country);
                 for id in self.own(country, ids) {
-                    self.units.set_front(id, front);
+                    self.units.set_front_against(id, front, against);
                 }
             }
             Command::SetReinforceShare(share) => {
@@ -179,6 +183,7 @@ mod tests {
             Command::SetFront {
                 ids: vec![polish],
                 front: Front::Attack,
+                against: None,
             },
         );
         assert_eq!(game.units.get(polish).unwrap().front, Front::Hold);
@@ -187,6 +192,7 @@ mod tests {
             Command::SetFront {
                 ids: vec![polish],
                 front: Front::Attack,
+                against: None,
             },
         );
         assert_eq!(game.units.get(polish).unwrap().front, Front::Attack);

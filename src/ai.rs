@@ -17,6 +17,11 @@
 //!
 //! For the player only divisions assigned to the front take part: those
 //! holding it get steps 1 and 2, those on an attacking front step 3 too.
+//! A player's front can run along the border with one chosen country
+//! (see [`Division::front_against`]), even one they are at peace with:
+//! then it is held, and attacked across only once at war.
+//!
+//! [`Division::front_against`]: crate::units::Division::front_against
 
 use std::collections::HashMap;
 
@@ -34,30 +39,35 @@ const ATTACK_MIN_ORG: f32 = 0.9 * MAX_ORG;
 /// only with at least this many times the defenders' organization.
 const JOINT_ODDS: f32 = 1.5;
 
-/// Runs every country at war: the AI ones fully, and for the countries
-/// in `players` only the divisions they assigned to the front.
+/// Runs every AI country at war fully, and for the countries in `players`
+/// only the divisions they assigned to the front, one front at a time.
 pub fn run(units: &mut Units, map: &Map, diplomacy: &Diplomacy, players: &[CountryId]) {
-    let at_war: Vec<CountryId> = map
-        .countries()
-        .map(|(id, _)| id)
-        .filter(|&id| diplomacy.enemies(id).next().is_some())
-        .collect();
-    for country in at_war {
-        let mode = if players.contains(&country) {
-            Mode::PlayerFront
-        } else {
-            Mode::Ai
-        };
-        run_country(units, map, diplomacy, country, mode);
+    let countries: Vec<CountryId> = map.countries().map(|(id, _)| id).collect();
+    for country in countries {
+        if players.contains(&country) {
+            let mut fronts: Vec<Option<CountryId>> = units
+                .iter()
+                .filter(|d| d.owner == country && d.front != Front::Off)
+                .map(|d| d.front_against)
+                .collect();
+            fronts.sort();
+            fronts.dedup();
+            for against in fronts {
+                run_country(units, map, diplomacy, country, Mode::PlayerFront(against));
+            }
+        } else if diplomacy.enemies(country).next().is_some() {
+            run_country(units, map, diplomacy, country, Mode::Ai);
+        }
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
-    /// All the country's divisions; defends and attacks.
+    /// All the country's divisions, against every enemy.
     Ai,
-    /// Only divisions assigned to the front; defends only.
-    PlayerFront,
+    /// Only divisions assigned to the front against this country (`None`:
+    /// every enemy); those on an attacking front also attack.
+    PlayerFront(Option<CountryId>),
 }
 
 fn run_country(
@@ -67,15 +77,34 @@ fn run_country(
     country: CountryId,
     mode: Mode,
 ) {
+    let against = match mode {
+        Mode::Ai => None,
+        Mode::PlayerFront(against) => against,
+    };
+    // Whose border the front runs along.
+    let faces = |o: CountryId| match against {
+        None => diplomacy.at_war(country, o),
+        Some(c) => o == c,
+    };
     let is_enemy = |c: HexCoord| {
         map.owner_at(c)
             .is_some_and(|o| diplomacy.at_war(country, o))
     };
-    // Total organization of enemy divisions per province. Enemies don't
-    // move while this country decides, so a snapshot is enough.
+    let is_faced = |c: HexCoord| map.owner_at(c).is_some_and(faces);
+    // Land across the front that may be attacked.
+    let is_target = |c: HexCoord| is_faced(c) && is_enemy(c);
+    // Total organization of enemy divisions per province, and of those of
+    // the faced country (which threaten the front even at peace). Nobody
+    // moves while this country decides, so a snapshot is enough.
     let mut enemy_org: HashMap<HexCoord, f32> = HashMap::new();
-    for d in units.iter().filter(|d| diplomacy.at_war(country, d.owner)) {
-        *enemy_org.entry(d.pos).or_default() += d.org;
+    let mut threat: HashMap<HexCoord, f32> = HashMap::new();
+    for d in units.iter() {
+        if diplomacy.at_war(country, d.owner) {
+            *enemy_org.entry(d.pos).or_default() += d.org;
+        }
+        if faces(d.owner) {
+            *threat.entry(d.pos).or_default() += d.org;
+        }
     }
 
     // 1. Front provinces and how many divisions each wants.
@@ -83,12 +112,12 @@ fn run_country(
     for p in map.provinces().iter().filter(|p| p.owner == Some(country)) {
         let enemy_land = land_across(map, p.coord)
             .into_iter()
-            .filter(|&n| is_enemy(n));
+            .filter(|&n| is_faced(n));
         let mut borders_enemy = false;
         let mut threatened = false;
         for n in enemy_land {
             borders_enemy = true;
-            threatened |= enemy_org.contains_key(&n);
+            threatened |= threat.contains_key(&n);
         }
         if borders_enemy {
             wanted.insert(p.coord, if threatened { 2 } else { 1 });
@@ -105,7 +134,7 @@ fn run_country(
         .provinces()
         .iter()
         .filter(|p| p.owner.is_some_and(|o| allies.contains(&o)))
-        .filter(|p| land_across(map, p.coord).into_iter().any(is_enemy))
+        .filter(|p| land_across(map, p.coord).into_iter().any(is_target))
         .map(|p| p.coord)
         .collect();
     if wanted.is_empty() && allied_front.is_empty() {
@@ -118,7 +147,7 @@ fn run_country(
         .iter()
         .filter(|d| {
             d.owner == country
-                && (mode == Mode::Ai || d.front != Front::Off)
+                && (mode == Mode::Ai || (d.front != Front::Off && d.front_against == against))
                 && !d.retreating
                 && !units.is_attacking(diplomacy, d)
                 && !d.path.last().is_some_and(|&dest| is_enemy(dest))
@@ -211,7 +240,7 @@ fn run_country(
         .iter()
         .filter(|d| {
             d.owner == country
-                && (mode == Mode::Ai || d.front == Front::Attack)
+                && (mode == Mode::Ai || (d.front == Front::Attack && d.front_against == against))
                 && d.path.is_empty()
                 && d.org >= ATTACK_MIN_ORG
                 && (wanted.contains_key(&d.pos) || allied_front.contains(&d.pos))
@@ -221,7 +250,7 @@ fn run_country(
     // Enemy provinces each rested division could attack.
     let mut attackers_of: HashMap<HexCoord, Vec<usize>> = HashMap::new();
     for (i, &(_, pos, _)) in rested.iter().enumerate() {
-        for n in land_across(map, pos).into_iter().filter(|&n| is_enemy(n)) {
+        for n in land_across(map, pos).into_iter().filter(|&n| is_target(n)) {
             attackers_of.entry(n).or_default().push(i);
         }
     }
@@ -471,6 +500,54 @@ mod tests {
         let mut units = Units::default();
         let id = units.add(a, HexCoord::new(1, 0));
         units.set_front(id, Front::Attack);
+        run(&mut units, &map, &diplomacy, &[a]);
+        assert_eq!(units.get(id).unwrap().path, vec![HexCoord::new(2, 0)]);
+    }
+
+    #[test]
+    fn player_front_against_a_country_at_peace() {
+        // AAA AAA BBB CCC: A is at peace with everyone. A front against B
+        // mans the border with B but never attacks; one against C (no
+        // shared border) has nowhere to go.
+        let text = "size 4 1\ncountry AAA 1 1 1 A\ncountry BBB 2 2 2 B\n\
+                    country CCC 3 3 3 C\ngrid\nAAA AAA BBB CCC\nterrain\npppp\n";
+        let map = Map::parse(text).unwrap();
+        let [a, b, c] = [0, 2, 3].map(|col| map.owner_at(HexCoord::new(col, 0)).unwrap());
+        let diplomacy = Diplomacy::default();
+        let mut units = Units::default();
+        let to_b = units.add(a, HexCoord::new(0, 0));
+        let to_c = units.add(a, HexCoord::new(0, 0));
+        let on_border = units.add(a, HexCoord::new(1, 0));
+        units.set_front_against(to_b, Front::Hold, Some(b));
+        units.set_front_against(to_c, Front::Hold, Some(c));
+        units.set_front_against(on_border, Front::Attack, Some(b));
+        run(&mut units, &map, &diplomacy, &[a]);
+        // The border province already has `on_border`; a second division
+        // is wanted only where B's divisions stand next to it.
+        assert!(units.get(to_b).unwrap().path.is_empty());
+        assert!(units.get(to_c).unwrap().path.is_empty());
+        assert!(units.get(on_border).unwrap().path.is_empty(), "no attack at peace");
+
+        // With B's division next door the border wants two.
+        units.add(b, HexCoord::new(2, 0));
+        run(&mut units, &map, &diplomacy, &[a]);
+        assert_eq!(units.get(to_b).unwrap().path, vec![HexCoord::new(1, 0)]);
+        assert!(units.get(on_border).unwrap().path.is_empty(), "no attack at peace");
+    }
+
+    #[test]
+    fn player_front_against_one_enemy_ignores_the_others() {
+        // BBB AAA CCC: A is at war with both; the division faces C only.
+        let text = "size 3 1\ncountry AAA 1 1 1 A\ncountry BBB 2 2 2 B\n\
+                    country CCC 3 3 3 C\ngrid\nBBB AAA CCC\nterrain\nppp\n";
+        let map = Map::parse(text).unwrap();
+        let [b, a, c] = [0, 1, 2].map(|col| map.owner_at(HexCoord::new(col, 0)).unwrap());
+        let mut diplomacy = Diplomacy::default();
+        diplomacy.declare_war(a, b);
+        diplomacy.declare_war(a, c);
+        let mut units = Units::default();
+        let id = units.add(a, HexCoord::new(1, 0));
+        units.set_front_against(id, Front::Attack, Some(c));
         run(&mut units, &map, &diplomacy, &[a]);
         assert_eq!(units.get(id).unwrap().path, vec![HexCoord::new(2, 0)]);
     }
