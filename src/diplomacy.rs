@@ -70,6 +70,22 @@ impl Diplomacy {
             .map(|p| p.hours_left)
     }
 
+    /// Wars `attacker` declared that haven't started: target and hours left.
+    pub fn declared_by(&self, attacker: CountryId) -> impl Iterator<Item = (CountryId, u32)> + '_ {
+        self.pending
+            .iter()
+            .filter(move |p| p.attacker == attacker)
+            .map(|p| (p.target, p.hours_left))
+    }
+
+    /// Countries that declared war on `target` that hasn't started yet.
+    pub fn declared_on(&self, target: CountryId) -> impl Iterator<Item = CountryId> + '_ {
+        self.pending
+            .iter()
+            .filter(move |p| p.target == target)
+            .map(|p| p.attacker)
+    }
+
     /// One game hour: counts down declared wars and starts those due.
     pub fn tick_hour(&mut self) {
         let mut due = Vec::new();

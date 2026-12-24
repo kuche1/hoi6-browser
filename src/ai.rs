@@ -1,8 +1,9 @@
 //! A simple AI for countries the player doesn't control, which also
 //! manages the player's divisions assigned to the front.
 //!
-//! Each run, every AI country at war:
-//! 1. finds its front: own provinces next to enemy land (land across
+//! Each run, every AI country at war or with war declared on it:
+//! 1. finds its front: own provinces next to enemy land, or land of a
+//!    country that declared war on it (land across
 //!    shallows counts as next to it). Fronts with enemy
 //!    divisions next to them are *threatened* and want two divisions;
 //! 2. keeps divisions already on the front where they are and sends the
@@ -55,7 +56,9 @@ pub fn run(units: &mut Units, map: &Map, diplomacy: &Diplomacy, players: &[Count
             for against in fronts {
                 run_country(units, map, diplomacy, country, Mode::PlayerFront(against));
             }
-        } else if diplomacy.enemies(country).next().is_some() {
+        } else if diplomacy.enemies(country).next().is_some()
+            || diplomacy.declared_on(country).next().is_some()
+        {
             run_country(units, map, diplomacy, country, Mode::Ai);
         }
     }
@@ -81,9 +84,10 @@ fn run_country(
         Mode::Ai => None,
         Mode::PlayerFront(against) => against,
     };
-    // Whose border the front runs along.
+    // Whose border the front runs along: against every enemy that also
+    // means countries whose declared war on this one is still to start.
     let faces = |o: CountryId| match against {
-        None => diplomacy.at_war(country, o),
+        None => diplomacy.at_war(country, o) || diplomacy.war_countdown(o, country).is_some(),
         Some(c) => o == c,
     };
     let is_enemy = |c: HexCoord| {
@@ -533,6 +537,28 @@ mod tests {
         run(&mut units, &map, &diplomacy, &[a]);
         assert_eq!(units.get(to_b).unwrap().path, vec![HexCoord::new(1, 0)]);
         assert!(units.get(on_border).unwrap().path.is_empty(), "no attack at peace");
+    }
+
+    #[test]
+    fn ai_mans_the_border_when_war_is_declared_on_it() {
+        // AAA AAA BBB BBB: B declares war on A, which isn't started yet.
+        let text = "size 4 1\ncountry AAA 1 1 1 A\ncountry BBB 2 2 2 B\ngrid\n\
+                    AAA AAA BBB BBB\nterrain\npppp\n";
+        let map = Map::parse(text).unwrap();
+        let [a, b] = [0, 2].map(|col| map.owner_at(HexCoord::new(col, 0)).unwrap());
+        let mut diplomacy = Diplomacy::default();
+        let mut units = Units::default();
+        let id = units.add(a, HexCoord::new(0, 0));
+        run(&mut units, &map, &diplomacy, &[]);
+        assert!(units.get(id).unwrap().path.is_empty(), "at peace");
+        diplomacy.declare_war_later(b, a);
+        run(&mut units, &map, &diplomacy, &[]);
+        assert_eq!(units.get(id).unwrap().path, vec![HexCoord::new(1, 0)]);
+        // On the border it waits instead of attacking first.
+        let mut units = Units::default();
+        let id = units.add(a, HexCoord::new(1, 0));
+        run(&mut units, &map, &diplomacy, &[]);
+        assert!(units.get(id).unwrap().path.is_empty(), "no attack before the war");
     }
 
     #[test]

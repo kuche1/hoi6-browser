@@ -413,6 +413,11 @@ fn draw_info(
         let text = format!("At war with: {}", enemies.join(", "));
         lines.push((text, Color::new(1.0, 0.4, 0.35, 1.0)));
     }
+    // Wars the player declared that are still counting down.
+    for (target, hours) in player.into_iter().flat_map(|p| game.diplomacy.declared_by(p)) {
+        let text = format!("Declaring war on {}: {}", map.country(target).name, countdown(hours));
+        lines.push((text, Color::new(1.0, 0.65, 0.2, 1.0)));
+    }
     if let (Session::Local, Some(_)) = (session, player) {
         let text = "[Debug] `: take control of another country".to_owned();
         lines.push((text, Color::new(0.75, 0.55, 1.0, 1.0)));
@@ -624,8 +629,8 @@ fn draw_selection_panel(
     }
     let buttons = [
         ("Halt", "Stop moving (H)", SelectionClick::Halt),
-        ("Front", "Hold the border with a country (F)", SelectionClick::Front(Front::Hold)),
-        ("Attack", "Attack across the border with a country (G)", SelectionClick::Front(Front::Attack)),
+        ("Front def", "Hold the border with a country (F)", SelectionClick::Front(Front::Hold)),
+        ("Front atk", "Attack across the border with a country (G)", SelectionClick::Front(Front::Attack)),
         ("Top half", "Keep the top half (S)", SelectionClick::Halve(true)),
         ("Bot half", "Keep the bottom half (D)", SelectionClick::Halve(false)),
     ];
