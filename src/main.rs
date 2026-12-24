@@ -20,7 +20,7 @@ use ui::Ui;
 
 fn window_conf() -> Conf {
     Conf {
-        window_title: "hoi6".to_owned(),
+        window_title: "Salient".to_owned(),
         window_width: 1280,
         window_height: 720,
         high_dpi: true,
@@ -1337,7 +1337,7 @@ async fn choose_start(ui: &mut Ui) -> Start {
                     "Join the game on this server".to_owned(),
                 ),
             ];
-            match draw_menu(ui, "hoi6", &rows, None) {
+            match draw_menu(ui, "Salient", &rows, None) {
                 Some(0) => choosing_map = true,
                 Some(_) => return Start::Multiplayer,
                 None => {}
