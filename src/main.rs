@@ -83,6 +83,8 @@ async fn main() {
     // puts the selected divisions on the front along its border.
     let mut picking_front: Option<Front> = None;
     let mut strength_history = StrengthHistory::default();
+    // Which of the right-hand boxes is open, if any.
+    let mut open_box: Option<InfoBox> = None;
 
     loop {
         ui.begin_frame();
@@ -374,6 +376,7 @@ async fn main() {
                     units,
                     player,
                     &strength_history,
+                    &mut open_box,
                 ));
             }
         }
@@ -749,7 +752,7 @@ fn draw_selection_panel(
 /// Days of army strength the logistics graph shows.
 const HISTORY_DAYS: usize = 180;
 /// Height of the logistics graph.
-const GRAPH_H: f32 = 110.0;
+const GRAPH_H: f32 = 280.0;
 
 /// The player's army strength (0..=1) once a game day, for the
 /// logistics graph. Kept by the client, so it starts when the game is
@@ -813,10 +816,11 @@ fn draw_strength_graph(rect: Rect, history: &StrengthHistory, color: Color) {
     draw_text(&label, plot.x + plot.w - w, plot.y + plot.h + 16.0, 14.0, GRAY);
 }
 
-/// Top-right panels under the clock: industry and where it goes (the
-/// factories/guns slider), guns and where they go (the
-/// reinforce/train slider), logistics (the army's strength), then training (progress, the strength new
-/// divisions deploy at and which front they join).
+/// Top right: a button per box, and the one box that is `open`: industry
+/// and where it goes (the factories/guns slider), guns and where they go
+/// (the reinforce/train slider), logistics (the army's strength), or
+/// training (progress, the strength new divisions deploy at and which
+/// front they join).
 /// Returns the commands for what the player changed.
 fn draw_production(
     ui: &mut Ui,
@@ -824,9 +828,10 @@ fn draw_production(
     units: &Units,
     player: CountryId,
     history: &StrengthHistory,
+    open: &mut Option<InfoBox>,
 ) -> Vec<Command> {
     let mut commands = Vec::new();
-    const W: f32 = 380.0;
+    const W: f32 = 420.0;
     let x = screen_width() - W;
     let green = Color::new(0.3, 0.85, 0.3, 1.0);
     let amber = Color::new(0.95, 0.7, 0.2, 1.0);
@@ -837,150 +842,190 @@ fn draw_production(
         draw_text(value, x + W - 10.0 - w, y, 18.0, color);
     };
 
-    // Industry, and how it splits between factories and guns.
-    const H0: f32 = 130.0;
-    let y = 0.0;
-    ui.panel(Rect::new(x, y, W, H0));
-    let industry = production.industry(player);
-    draw_text(&format!("Industry  {industry:.1} / day"), x + 10.0, y + 24.0, 20.0, WHITE);
-    let blue = Color::new(0.45, 0.7, 1.0, 1.0);
-    // How many factories stand on the player's land.
-    let count = (production.factory_industry(player) / production::FACTORY_INDUSTRY).round() as u32;
-    let plural = if count == 1 { "y" } else { "ies" };
-    let text = format!("{count} factor{plural}");
-    let w = measure_text(&text, None, 18, 1.0).width;
-    draw_text(&text, x + W - 10.0 - w, y + 24.0, 18.0, blue);
-    let red = Color::new(1.0, 0.5, 0.4, 1.0);
-    let factory_share = production.factory_share(player);
-    let guns = production.guns(player);
-    row(
-        &format!("Factories {:.0}%", factory_share * 100.0),
-        &format!("{:.1} / day", industry - guns),
-        y + 48.0,
-        blue,
-    );
-    row(
-        &format!("Guns {:.0}%", (1.0 - factory_share) * 100.0),
-        &format!("{guns:.1} / day"),
-        y + 70.0,
-        red,
-    );
-    let new_share = ui.slider("factories", Rect::new(x + 14.0, y + 82.0, W - 28.0, 6.0), factory_share);
-    if new_share != factory_share {
-        commands.push(Command::SetFactoryShare(new_share));
+    // A button per box; one box open at a time, its button again closes it.
+    const TABS_H: f32 = 42.0;
+    ui.panel(Rect::new(x, 0.0, W, TABS_H));
+    let gap = 4.0;
+    let tab_w = (W - 12.0 - gap * (InfoBox::ALL.len() - 1) as f32) / InfoBox::ALL.len() as f32;
+    for (i, which) in InfoBox::ALL.into_iter().enumerate() {
+        let rect = Rect::new(x + 6.0 + i as f32 * (tab_w + gap), 6.0, tab_w, 30.0);
+        if ui.toggle_button(rect, which.label(), *open == Some(which)) {
+            *open = if *open == Some(which) { None } else { Some(which) };
+        }
     }
-    let next = match production.hours_to_next_factory(player) {
-        Some(hours) => format!("Next factory in {}", countdown(hours.ceil() as u32)),
-        None => "No factories being built".to_owned(),
-    };
-    let built = format!("Factories +{:.0} / day", production.factory_industry(player));
-    row(&next, &built, y + 110.0, LIGHTGRAY);
-    let fraction = (production.factory_progress(player) / production::FACTORY_COST).clamp(0.0, 1.0);
-    let bar = Rect::new(x + 10.0, y + 118.0, W - 20.0, 6.0);
-    draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
-    draw_rectangle(bar.x, bar.y, bar.w * fraction, bar.h, blue);
+    let y = TABS_H + 4.0;
+    let industry = production.industry(player);
+    let guns = production.guns(player);
+
+    // Industry, and how it splits between factories and guns.
+    if *open == Some(InfoBox::Industry) {
+        const H0: f32 = 130.0;
+        ui.panel(Rect::new(x, y, W, H0));
+        draw_text(&format!("Industry  {industry:.1} / day"), x + 10.0, y + 24.0, 20.0, WHITE);
+        let blue = Color::new(0.45, 0.7, 1.0, 1.0);
+        // How many factories stand on the player's land.
+        let count = (production.factory_industry(player) / production::FACTORY_INDUSTRY).round() as u32;
+        let plural = if count == 1 { "y" } else { "ies" };
+        let text = format!("{count} factor{plural}");
+        let w = measure_text(&text, None, 18, 1.0).width;
+        draw_text(&text, x + W - 10.0 - w, y + 24.0, 18.0, blue);
+        let red = Color::new(1.0, 0.5, 0.4, 1.0);
+        let factory_share = production.factory_share(player);
+        row(
+            &format!("Factories {:.0}%", factory_share * 100.0),
+            &format!("{:.1} / day", industry - guns),
+            y + 48.0,
+            blue,
+        );
+        row(
+            &format!("Guns {:.0}%", (1.0 - factory_share) * 100.0),
+            &format!("{guns:.1} / day"),
+            y + 70.0,
+            red,
+        );
+        let new_share = ui.slider("factories", Rect::new(x + 14.0, y + 82.0, W - 28.0, 6.0), factory_share);
+        if new_share != factory_share {
+            commands.push(Command::SetFactoryShare(new_share));
+        }
+        let next = match production.hours_to_next_factory(player) {
+            Some(hours) => format!("Next factory in {}", countdown(hours.ceil() as u32)),
+            None => "No factories being built".to_owned(),
+        };
+        let built = format!("Factories +{:.0} / day", production.factory_industry(player));
+        row(&next, &built, y + 110.0, LIGHTGRAY);
+        let fraction = (production.factory_progress(player) / production::FACTORY_COST).clamp(0.0, 1.0);
+        let bar = Rect::new(x + 10.0, y + 118.0, W - 20.0, 6.0);
+        draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
+        draw_rectangle(bar.x, bar.y, bar.w * fraction, bar.h, blue);
+    }
 
     // Guns, and how they split between reinforcing and training.
-    const H1: f32 = 98.0;
-    let y = y + H0 + 4.0;
-    ui.panel(Rect::new(x, y, W, H1));
-    draw_text(&format!("Guns  {guns:.1} / day"), x + 10.0, y + 24.0, 20.0, WHITE);
-    // With every division at full strength the reinforce share isn't
-    // needed and goes to training too.
-    let share = production.reinforce_share(player);
-    let all_full = !units.has_damaged(player);
-    let reinforcing = if all_full { 0.0 } else { guns * share };
-    let percent = format!("{:.0}%", share * 100.0);
-    let train_percent = format!("{:.0}%", (1.0 - share) * 100.0);
-    let training = format!("{:.1} / day", guns - reinforcing);
-    if all_full {
-        // The slider's split isn't used: both shares struck through, with
-        // what happens instead after them.
-        let width = |t: &str| measure_text(t, None, 18, 1.0).width;
-        let struck = |label: &str, old: &str, after: &str, ty: f32, color: Color| {
-            let px = x + 10.0 + width(label);
-            draw_text(label, x + 10.0, ty, 18.0, color);
-            draw_text(old, px, ty, 18.0, color);
-            draw_line(px - 1.0, ty - 5.0, px + width(old) + 1.0, ty - 5.0, 1.5, color);
-            draw_text(after, px + width(old), ty, 18.0, color);
-        };
-        struck("Reinforce ", &percent, " 0% (full strength)", y + 48.0, GRAY);
-        row("", &format!("{reinforcing:.1} / day"), y + 48.0, GRAY);
-        struck("Train ", &train_percent, " 100%", y + 70.0, amber);
-        row("", &training, y + 70.0, amber);
-    } else {
-        row(&format!("Reinforce {percent}"), &format!("{reinforcing:.1} / day"), y + 48.0, green);
-        row(&format!("Train {train_percent}"), &training, y + 70.0, amber);
-    }
-    let new_share = ui.slider("reinforce", Rect::new(x + 14.0, y + 82.0, W - 28.0, 6.0), share);
-    if new_share != share {
-        commands.push(Command::SetReinforceShare(new_share));
-    }
-    // Logistics: how far the army is from full strength, and how long
-    // until it is.
-    const H_ARMY: f32 = 70.0 + GRAPH_H + 26.0;
-    let y = y + H1 + 4.0;
-    ui.panel(Rect::new(x, y, W, H_ARMY));
-    draw_text("Logistics", x + 10.0, y + 24.0, 20.0, WHITE);
-    let (have, full) = units.army_strength(player);
-    let (text, color) = match production.hours_to_full(player, units) {
-        Some(0.0) => ("Army fully reinforced".to_owned(), GRAY),
-        Some(hours) => (format!("Army fully reinforced in {}", countdown(hours.ceil() as u32)), LIGHTGRAY),
-        None => ("Army not being reinforced".to_owned(), LIGHTGRAY),
-    };
-    let percent = if full > 0.0 { have / full } else { 1.0 };
-    row(&text, &format!("{:.0}%", percent * 100.0), y + 46.0, color);
-    let bar = Rect::new(x + 10.0, y + 54.0, W - 20.0, 6.0);
-    draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
-    draw_rectangle(bar.x, bar.y, bar.w * percent, bar.h, green);
-    let graph = Rect::new(x + 10.0, y + 72.0, W - 20.0, GRAPH_H);
-    draw_strength_graph(graph, history, green);
-
-    // Train units: the next division.
-    const H2: f32 = 142.0;
-    let y = y + H_ARMY + 4.0;
-    ui.panel(Rect::new(x, y, W, H2));
-    draw_text("Train Units", x + 10.0, y + 24.0, 20.0, WHITE);
-    let status = match production.hours_to_next(player, units) {
-        Some(hours) => format!("Next division in {:.0} d", (hours / 24.0).ceil()),
-        None => "No industry".to_owned(),
-    };
-    draw_text(&status, x + 10.0, y + 46.0, 18.0, LIGHTGRAY);
-    let fraction = (production.progress(player) / production.division_cost(player)).clamp(0.0, 1.0);
-    let bar = Rect::new(x + 10.0, y + 54.0, W - 20.0, 6.0);
-    draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
-    draw_rectangle(bar.x, bar.y, bar.w * fraction, bar.h, amber);
-
-    // How equipped new divisions are when deployed: the slider's track
-    // runs from the minimum to full, in steps of 5%.
-    let deploy = production.deploy_strength(player);
-    let min = production::MIN_DEPLOY_STRENGTH;
-    let text = format!("Deploy new divisions at {:.0}% strength", deploy * 100.0);
-    draw_text(&text, x + 10.0, y + 80.0, 18.0, LIGHTGRAY);
-    let track = (deploy - min) / (1.0 - min);
-    let new_track = ui.slider("deploy", Rect::new(x + 14.0, y + 90.0, W - 28.0, 6.0), track);
-    if new_track != track {
-        let new_deploy = ((min + new_track * (1.0 - min)) * 20.0).round() / 20.0;
-        if new_deploy != deploy {
-            commands.push(Command::SetDeployStrength(new_deploy));
+    if *open == Some(InfoBox::Guns) {
+        const H1: f32 = 98.0;
+        ui.panel(Rect::new(x, y, W, H1));
+        draw_text(&format!("Guns  {guns:.1} / day"), x + 10.0, y + 24.0, 20.0, WHITE);
+        // With every division at full strength the reinforce share isn't
+        // needed and goes to training too.
+        let share = production.reinforce_share(player);
+        let all_full = !units.has_damaged(player);
+        let reinforcing = if all_full { 0.0 } else { guns * share };
+        let percent = format!("{:.0}%", share * 100.0);
+        let train_percent = format!("{:.0}%", (1.0 - share) * 100.0);
+        let training = format!("{:.1} / day", guns - reinforcing);
+        if all_full {
+            // The slider's split isn't used: both shares struck through, with
+            // what happens instead after them.
+            let width = |t: &str| measure_text(t, None, 18, 1.0).width;
+            let struck = |label: &str, old: &str, after: &str, ty: f32, color: Color| {
+                let px = x + 10.0 + width(label);
+                draw_text(label, x + 10.0, ty, 18.0, color);
+                draw_text(old, px, ty, 18.0, color);
+                draw_line(px - 1.0, ty - 5.0, px + width(old) + 1.0, ty - 5.0, 1.5, color);
+                draw_text(after, px + width(old), ty, 18.0, color);
+            };
+            struck("Reinforce ", &percent, " 0% (full strength)", y + 48.0, GRAY);
+            row("", &format!("{reinforcing:.1} / day"), y + 48.0, GRAY);
+            struck("Train ", &train_percent, " 100%", y + 70.0, amber);
+            row("", &training, y + 70.0, amber);
+        } else {
+            row(&format!("Reinforce {percent}"), &format!("{reinforcing:.1} / day"), y + 48.0, green);
+            row(&format!("Train {train_percent}"), &training, y + 70.0, amber);
+        }
+        let new_share = ui.slider("reinforce", Rect::new(x + 14.0, y + 82.0, W - 28.0, 6.0), share);
+        if new_share != share {
+            commands.push(Command::SetReinforceShare(new_share));
         }
     }
 
-    // Which front newly trained divisions join; click to switch.
-    let front = production.new_front(player);
-    let label = match front {
-        Front::Attack => "New Divisions Order: Attack Front",
-        _ => "New Divisions Order: Hold Front",
-    };
-    if ui.button(Rect::new(x + 10.0, y + 106.0, W - 20.0, 28.0), label) {
-        let other = if front == Front::Attack {
-            Front::Hold
-        } else {
-            Front::Attack
+    // Logistics: how far the army is from full strength, and how long
+    // until it is.
+    if *open == Some(InfoBox::Logistics) {
+        const H_ARMY: f32 = 70.0 + GRAPH_H + 26.0;
+        ui.panel(Rect::new(x, y, W, H_ARMY));
+        draw_text("Logistics", x + 10.0, y + 24.0, 20.0, WHITE);
+        let (have, full) = units.army_strength(player);
+        let (text, color) = match production.hours_to_full(player, units) {
+            Some(0.0) => ("Army fully reinforced".to_owned(), GRAY),
+            Some(hours) => (format!("Army fully reinforced in {}", countdown(hours.ceil() as u32)), LIGHTGRAY),
+            None => ("Army not being reinforced".to_owned(), LIGHTGRAY),
         };
-        commands.push(Command::SetNewFront(other));
+        let percent = if full > 0.0 { have / full } else { 1.0 };
+        row(&text, &format!("{:.0}%", percent * 100.0), y + 46.0, color);
+        let bar = Rect::new(x + 10.0, y + 54.0, W - 20.0, 6.0);
+        draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
+        draw_rectangle(bar.x, bar.y, bar.w * percent, bar.h, green);
+        let graph = Rect::new(x + 10.0, y + 72.0, W - 20.0, GRAPH_H);
+        draw_strength_graph(graph, history, green);
+    }
+
+    // Train units: the next division.
+    if *open == Some(InfoBox::TrainUnits) {
+        const H2: f32 = 142.0;
+        ui.panel(Rect::new(x, y, W, H2));
+        draw_text("Train Units", x + 10.0, y + 24.0, 20.0, WHITE);
+        let status = match production.hours_to_next(player, units) {
+            Some(hours) => format!("Next division in {:.0} d", (hours / 24.0).ceil()),
+            None => "No industry".to_owned(),
+        };
+        draw_text(&status, x + 10.0, y + 46.0, 18.0, LIGHTGRAY);
+        let fraction = (production.progress(player) / production.division_cost(player)).clamp(0.0, 1.0);
+        let bar = Rect::new(x + 10.0, y + 54.0, W - 20.0, 6.0);
+        draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
+        draw_rectangle(bar.x, bar.y, bar.w * fraction, bar.h, amber);
+
+        // How equipped new divisions are when deployed: the slider's track
+        // runs from the minimum to full, in steps of 5%.
+        let deploy = production.deploy_strength(player);
+        let min = production::MIN_DEPLOY_STRENGTH;
+        let text = format!("Deploy new divisions at {:.0}% strength", deploy * 100.0);
+        draw_text(&text, x + 10.0, y + 80.0, 18.0, LIGHTGRAY);
+        let track = (deploy - min) / (1.0 - min);
+        let new_track = ui.slider("deploy", Rect::new(x + 14.0, y + 90.0, W - 28.0, 6.0), track);
+        if new_track != track {
+            let new_deploy = ((min + new_track * (1.0 - min)) * 20.0).round() / 20.0;
+            if new_deploy != deploy {
+                commands.push(Command::SetDeployStrength(new_deploy));
+            }
+        }
+
+        // Which front newly trained divisions join; click to switch.
+        let front = production.new_front(player);
+        let label = match front {
+            Front::Attack => "New Divisions Order: Attack Front",
+            _ => "New Divisions Order: Hold Front",
+        };
+        if ui.button(Rect::new(x + 10.0, y + 106.0, W - 20.0, 28.0), label) {
+            let other = if front == Front::Attack {
+                Front::Hold
+            } else {
+                Front::Attack
+            };
+            commands.push(Command::SetNewFront(other));
+        }
     }
     commands
+}
+
+/// The boxes under the right-hand buttons.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InfoBox {
+    Industry,
+    Guns,
+    Logistics,
+    TrainUnits,
+}
+
+impl InfoBox {
+    const ALL: [InfoBox; 4] = [Self::Industry, Self::Guns, Self::Logistics, Self::TrainUnits];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Industry => "Industry",
+            Self::Guns => "Guns",
+            Self::Logistics => "Logistics",
+            Self::TrainUnits => "Training",
+        }
+    }
 }
 
 /// Bottom-center panel about another country. Returns true when the
