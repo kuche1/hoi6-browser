@@ -278,11 +278,12 @@ async fn main() {
                     }
                 }
                 if let Session::Remote { .. } = session {
-                    draw_clock(&mut ui, &game.clock, controls_clock);
+                    // Commands only take effect once playing.
+                    draw_clock(&mut ui, &game.clock, false);
                 }
             }
             Phase::Playing { player } => {
-                draw_clock(&mut ui, &game.clock, controls_clock);
+                commands.extend(draw_clock(&mut ui, &game.clock, controls_clock));
                 commands.extend(draw_production(&mut ui, &game.production, units, player));
             }
         }
@@ -808,8 +809,9 @@ fn draw_country_picker(
     (clicked || is_key_pressed(KeyCode::Enter)).then_some(id)
 }
 
-/// `controls`: whether this player may pause and change the speed.
-fn draw_clock(ui: &mut Ui, clock: &Clock, controls: bool) {
+/// `controls`: whether this player may pause and change the speed; if so
+/// it shows buttons for that and returns the commands clicked.
+fn draw_clock(ui: &mut Ui, clock: &Clock, controls: bool) -> Vec<Command> {
     const W: f32 = 380.0;
     let x = screen_width() - W;
     ui.panel(Rect::new(x, 0.0, W, 86.0));
@@ -825,11 +827,35 @@ fn draw_clock(ui: &mut Ui, clock: &Clock, controls: bool) {
     // How fast time runs, in real seconds per game day.
     let rate = format!("1 day = {} s", trim_number(clock.seconds_per_day()));
     draw_text(&rate, x + 10.0, 76.0, 18.0, LIGHTGRAY);
+    let mut commands = Vec::new();
     if controls {
-        draw_text("Space / + / -", x + W - 110.0, 76.0, 16.0, GRAY);
+        let y = 34.0;
+        let bx = x + W - 130.0;
+        let pause = if clock.paused {
+            (">", "Unpause (Space)")
+        } else {
+            ("||", "Pause (Space)")
+        };
+        let buttons = [
+            (Rect::new(bx, y, 32.0, 26.0), "-", "Slower (-)", Command::Slower),
+            (Rect::new(bx + 38.0, y, 44.0, 26.0), pause.0, pause.1, Command::TogglePause),
+            (Rect::new(bx + 88.0, y, 32.0, 26.0), "+", "Faster (+)", Command::Faster),
+        ];
+        let mouse = Vec2::from(mouse_position());
+        for (rect, label, tip, command) in buttons {
+            if ui.button(rect, label) {
+                commands.push(command);
+            }
+            // The tooltip goes where it fits in the panel, right-aligned.
+            if rect.contains(mouse) {
+                let width = measure_text(tip, None, 16, 1.0).width;
+                draw_text(tip, x + W - 10.0 - width, 76.0, 16.0, LIGHTGRAY);
+            }
+        }
     } else {
         draw_text("Host sets speed", x + W - 124.0, 76.0, 16.0, GRAY);
     }
+    commands
 }
 
 /// Banner across the top when the multiplayer connection is lost.
