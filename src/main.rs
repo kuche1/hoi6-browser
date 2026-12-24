@@ -289,7 +289,23 @@ async fn main() {
         draw_info(&mut ui, &game, &session, &phase, selected);
         if let Some(player) = player {
             let ids = selection.selected().to_vec();
-            let clicked = draw_selection_panel(&mut ui, map, &game.diplomacy, units, &selection);
+            // Bottom left: a button (or A) that selects every division of
+            // yours, with the selection panel above it.
+            let button = Rect::new(6.0, screen_height() - 36.0, 264.0, 30.0);
+            let clicked = draw_selection_panel(
+                &mut ui,
+                map,
+                &game.diplomacy,
+                units,
+                &selection,
+                button.y - 6.0,
+            );
+            if ui.button(button, "Select All Divisions (A)") || is_key_pressed(KeyCode::A) {
+                let all: Vec<DivisionId> =
+                    units.iter().filter(|d| d.owner == player).map(|d| d.id).collect();
+                selection.click_province(&all, false);
+                selected = None;
+            }
             match clicked {
                 Some(SelectionClick::Row(id)) => selection.click_row(id, shift_down()),
                 Some(SelectionClick::Halt) => commands.push(Command::Halt { ids }),
@@ -556,13 +572,15 @@ enum SelectionClick {
 }
 
 /// Bottom-left panel listing the divisions from the clicked province(s),
-/// one row each, with order buttons along the bottom.
+/// one row each, with order buttons along the bottom, its bottom edge at
+/// `bottom`.
 fn draw_selection_panel(
     ui: &mut Ui,
     map: &Map,
     diplomacy: &Diplomacy,
     units: &Units,
     selection: &Selection,
+    bottom: f32,
 ) -> Option<SelectionClick> {
     const MAX_ROWS: usize = 8;
     const ROW_H: f32 = 26.0;
@@ -580,7 +598,7 @@ fn draw_selection_panel(
     let overflow = listed.len() > MAX_ROWS;
     let rows_h = shown as f32 * (ROW_H + 2.0) + if overflow { 22.0 } else { 0.0 };
     let h = 36.0 + rows_h + 44.0;
-    let y = screen_height() - h;
+    let y = bottom - h;
     ui.panel(Rect::new(0.0, y, W, h));
 
     let n = selection.selected().len();
@@ -629,10 +647,10 @@ fn draw_selection_panel(
     }
     let buttons = [
         ("Halt", "Stop moving (H)", SelectionClick::Halt),
-        ("Front def", "Hold the border with a country (F)", SelectionClick::Front(Front::Hold)),
-        ("Front atk", "Attack across the border with a country (G)", SelectionClick::Front(Front::Attack)),
-        ("Top half", "Keep the top half (S)", SelectionClick::Halve(true)),
-        ("Bot half", "Keep the bottom half (D)", SelectionClick::Halve(false)),
+        ("Front Def", "Hold the border with a country (F)", SelectionClick::Front(Front::Hold)),
+        ("Front Atk", "Attack across the border with a country (G)", SelectionClick::Front(Front::Attack)),
+        ("Top Half", "Keep the top half (S)", SelectionClick::Halve(true)),
+        ("Bot Half", "Keep the bottom half (D)", SelectionClick::Halve(false)),
     ];
     let gap = 6.0;
     let bw = (W - 12.0 - gap * (buttons.len() - 1) as f32) / buttons.len() as f32;
@@ -666,7 +684,7 @@ fn draw_tooltip(text: &str, anchor: Rect) {
 }
 
 /// Top-right panels under the clock: industry and where it goes (the
-/// reinforce/train slider), then training (progress, the strength new
+/// reinforce/train slider), logistics (the army's strength), then training (progress, the strength new
 /// divisions deploy at and which front they join).
 /// Returns the commands for what the player changed.
 fn draw_production(
@@ -715,18 +733,36 @@ fn draw_production(
     if new_share != share {
         commands.push(Command::SetReinforceShare(new_share));
     }
-
-    // Training the next division.
-    const H2: f32 = 120.0;
+    // Logistics: how far the army is from full strength, and how long
+    // until it is.
+    const H_ARMY: f32 = 70.0;
     let y = y + H1 + 4.0;
+    ui.panel(Rect::new(x, y, W, H_ARMY));
+    draw_text("Logistics", x + 10.0, y + 24.0, 20.0, WHITE);
+    let (have, full) = units.army_strength(player);
+    let (text, color) = match production.hours_to_full(player, units) {
+        Some(0.0) => ("Army fully reinforced".to_owned(), GRAY),
+        Some(hours) => (format!("Army fully reinforced in {}", countdown(hours.ceil() as u32)), LIGHTGRAY),
+        None => ("Army not being reinforced".to_owned(), LIGHTGRAY),
+    };
+    let percent = if full > 0.0 { have / full } else { 1.0 };
+    row(&text, &format!("{:.0}%", percent * 100.0), y + 46.0, color);
+    let bar = Rect::new(x + 10.0, y + 54.0, W - 20.0, 6.0);
+    draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
+    draw_rectangle(bar.x, bar.y, bar.w * percent, bar.h, green);
+
+    // Train units: the next division.
+    const H2: f32 = 142.0;
+    let y = y + H_ARMY + 4.0;
     ui.panel(Rect::new(x, y, W, H2));
+    draw_text("Train Units", x + 10.0, y + 24.0, 20.0, WHITE);
     let status = match production.hours_to_next(player, units) {
         Some(hours) => format!("Next division in {:.0} d", (hours / 24.0).ceil()),
         None => "No industry".to_owned(),
     };
-    draw_text(&status, x + 10.0, y + 24.0, 20.0, WHITE);
+    draw_text(&status, x + 10.0, y + 46.0, 18.0, LIGHTGRAY);
     let fraction = (production.progress(player) / production.division_cost(player)).clamp(0.0, 1.0);
-    let bar = Rect::new(x + 10.0, y + 32.0, W - 20.0, 6.0);
+    let bar = Rect::new(x + 10.0, y + 54.0, W - 20.0, 6.0);
     draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
     draw_rectangle(bar.x, bar.y, bar.w * fraction, bar.h, amber);
 
@@ -735,9 +771,9 @@ fn draw_production(
     let deploy = production.deploy_strength(player);
     let min = production::MIN_DEPLOY_STRENGTH;
     let text = format!("Deploy new divisions at {:.0}% strength", deploy * 100.0);
-    draw_text(&text, x + 10.0, y + 58.0, 18.0, LIGHTGRAY);
+    draw_text(&text, x + 10.0, y + 80.0, 18.0, LIGHTGRAY);
     let track = (deploy - min) / (1.0 - min);
-    let new_track = ui.slider("deploy", Rect::new(x + 14.0, y + 68.0, W - 28.0, 6.0), track);
+    let new_track = ui.slider("deploy", Rect::new(x + 14.0, y + 90.0, W - 28.0, 6.0), track);
     if new_track != track {
         let new_deploy = ((min + new_track * (1.0 - min)) * 20.0).round() / 20.0;
         if new_deploy != deploy {
@@ -751,7 +787,7 @@ fn draw_production(
         Front::Attack => "New Divisions Order: Attack Front",
         _ => "New Divisions Order: Hold Front",
     };
-    if ui.button(Rect::new(x + 10.0, y + 84.0, W - 20.0, 28.0), label) {
+    if ui.button(Rect::new(x + 10.0, y + 106.0, W - 20.0, 28.0), label) {
         let other = if front == Front::Attack {
             Front::Hold
         } else {
@@ -816,12 +852,39 @@ fn draw_country_panel(
         draw_text("At war with you", x + 16.0, y + 122.0, 24.0, red);
         None
     } else if let Some(hours) = diplomacy.war_countdown(player, other) {
-        let label = format!("War in {}: call off", countdown(hours));
+        let label = title_case(&format!("War in {}: call off", countdown(hours)));
         ui.button(button, &label).then_some(Command::CancelWar(other))
     } else {
-        let label = format!("Declare war (starts in {})", countdown(WAR_DELAY_HOURS));
+        let label = title_case(&format!("Declare war (starts in {})", countdown(WAR_DELAY_HOURS)));
         ui.button(button, &label).then_some(Command::DeclareWar(other))
     }
+}
+
+/// `text` in title case for a button: every word capitalized except
+/// short connecting words and units ("in", "h", ...).
+fn title_case(text: &str) -> String {
+    const SMALL: [&str; 9] = ["a", "an", "and", "as", "at", "in", "of", "on", "h"];
+    text.split(' ')
+        .enumerate()
+        .map(|(i, word)| {
+            let bare = word.trim_start_matches(|c: char| !c.is_alphanumeric());
+            if i > 0 && SMALL.contains(&bare) {
+                return word.to_owned();
+            }
+            let mut out = String::with_capacity(word.len());
+            let mut done = false;
+            for c in word.chars() {
+                if !done && c.is_alphabetic() {
+                    out.extend(c.to_uppercase());
+                    done = true;
+                } else {
+                    out.push(c);
+                }
+            }
+            out
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Game hours left as "3 days" or, under a day, "5 h".
@@ -886,7 +949,7 @@ async fn choose_start(ui: &mut Ui) -> Start {
             }
         } else {
             let rows = [
-                ("Single player".to_owned(), "Play against the AI".to_owned()),
+                ("Single Player".to_owned(), "Play against the AI".to_owned()),
                 (
                     "Multiplayer".to_owned(),
                     "Join the game on this server".to_owned(),

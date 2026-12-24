@@ -4,8 +4,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// In-game hours that pass per real second, for speeds 1 to 5.
-const HOURS_PER_SECOND: [f32; 5] = [4.0, 8.0, 16.0, 32.0, 96.0];
+/// In-game hours that pass per real second, for speeds 1 to 6.
+const HOURS_PER_SECOND: [f32; 6] = [4.0, 8.0, 16.0, 32.0, 96.0, 240.0];
 
 /// Never run more ticks than this in one frame, so a long frame
 /// (e.g. a background tab) doesn't freeze the game catching up.
@@ -215,18 +215,18 @@ mod tests {
         for _ in 0..10 {
             c.faster();
         }
-        assert_eq!(c.speed, 5);
+        assert_eq!(c.speed, 6);
     }
 
     #[test]
     fn day_lengths_per_speed() {
         let mut c = Clock::new(Date::new(2026, 1, 1));
         let mut got = Vec::new();
-        for _ in 0..5 {
+        for _ in 0..6 {
             got.push(c.seconds_per_day());
             c.faster();
         }
-        assert_eq!(got, [6.0, 3.0, 1.5, 0.75, 0.25]);
+        assert_eq!(got, [6.0, 3.0, 1.5, 0.75, 0.25, 0.1]);
     }
 
     #[test]

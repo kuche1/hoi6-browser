@@ -141,6 +141,18 @@ impl Production {
         (per_hour > 0.0).then(|| left / per_hour)
     }
 
+    /// Hours until every division of `country` is at full strength at the
+    /// current reinforce share; `None` if nothing goes to reinforcing.
+    pub fn hours_to_full(&self, country: CountryId, units: &Units) -> Option<f32> {
+        let (have, full) = units.army_strength(country);
+        let missing = (full - have).max(0.0);
+        if missing == 0.0 {
+            return Some(0.0);
+        }
+        let per_hour = self.industry(country) / 24.0 * self.reinforce_share(country);
+        (per_hour > 0.0).then(|| missing * STRENGTH_COST / per_hour)
+    }
+
     /// One hour of production for every country.
     pub fn tick(&mut self, map: &Map, units: &mut Units) {
         self.industry = industry_per_day(map);
@@ -327,6 +339,22 @@ puppp
         p.set_reinforce_share(a, 1.0);
         p.tick(&map, &mut units);
         assert!((p.progress(a) - p.industry(a) / 24.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn time_to_full_strength() {
+        let (map, a, _) = setup();
+        let mut p = Production::new(&map);
+        let mut units = Units::default();
+        let id = units.add(a, HexCoord::new(0, 0));
+        assert_eq!(p.hours_to_full(a, &units), Some(0.0));
+        units.damage_for_test(id, 50.0);
+        p.set_reinforce_share(a, 0.5);
+        let per_hour = p.industry(a) / 24.0 * 0.5;
+        let hours = p.hours_to_full(a, &units).unwrap();
+        assert!((hours - 50.0 * STRENGTH_COST / per_hour).abs() < 1e-2);
+        p.set_reinforce_share(a, 0.0);
+        assert_eq!(p.hours_to_full(a, &units), None);
     }
 
     #[test]

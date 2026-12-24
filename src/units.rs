@@ -275,6 +275,15 @@ impl Units {
             .any(|d| d.owner == country && d.strength < MAX_STRENGTH)
     }
 
+    /// Strength `country`'s living divisions have, and would have at full
+    /// strength.
+    pub fn army_strength(&self, country: CountryId) -> (f32, f32) {
+        self.divisions
+            .iter()
+            .filter(|d| d.owner == country && d.strength > 0.0)
+            .fold((0.0, 0.0), |(have, full), d| (have + d.strength, full + MAX_STRENGTH))
+    }
+
     /// Spreads `points` of strength evenly over `country`'s damaged
     /// divisions, never above full strength. Returns the points used.
     pub fn reinforce(&mut self, country: CountryId, points: f32) -> f32 {
