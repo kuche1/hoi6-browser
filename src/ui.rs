@@ -103,6 +103,31 @@ impl Ui {
     /// A horizontal slider for a value in 0..=1, snapped to 5% steps.
     /// Returns the (possibly changed) value.
     pub fn slider(&mut self, id: &'static str, rect: Rect, value: f32) -> f32 {
+        let green = Color::new(0.3, 0.85, 0.3, 1.0);
+        self.slider_colored(id, rect, value, green, Color::new(0.0, 0.0, 0.0, 0.7))
+    }
+
+    /// A slider splitting something two ways: the track left of the knob
+    /// in `left`'s color, right of it in `right`'s.
+    pub fn split_slider(
+        &mut self,
+        id: &'static str,
+        rect: Rect,
+        value: f32,
+        left: Color,
+        right: Color,
+    ) -> f32 {
+        self.slider_colored(id, rect, value, left, right)
+    }
+
+    fn slider_colored(
+        &mut self,
+        id: &'static str,
+        rect: Rect,
+        value: f32,
+        left: Color,
+        right: Color,
+    ) -> f32 {
         let mouse = Vec2::from(mouse_position());
         // A taller hit area than the drawn track, so it's easy to grab.
         let hit = Rect::new(rect.x - 6.0, rect.y - 8.0, rect.w + 12.0, rect.h + 16.0);
@@ -118,20 +143,8 @@ impl Ui {
             value = (raw * 20.0).round() / 20.0;
         }
 
-        draw_rectangle(
-            rect.x,
-            rect.y,
-            rect.w,
-            rect.h,
-            Color::new(0.0, 0.0, 0.0, 0.7),
-        );
-        draw_rectangle(
-            rect.x,
-            rect.y,
-            rect.w * value,
-            rect.h,
-            Color::new(0.3, 0.85, 0.3, 1.0),
-        );
+        draw_rectangle(rect.x, rect.y, rect.w, rect.h, right);
+        draw_rectangle(rect.x, rect.y, rect.w * value, rect.h, left);
         let hx = rect.x + rect.w * value;
         let hovered = hit.contains(mouse) || self.dragging == Some(id);
         let knob = if hovered { WHITE } else { LIGHTGRAY };

@@ -880,7 +880,7 @@ fn draw_production(
 
     // Industry, and how it splits between factories and guns.
     if *open == Some(InfoBox::Industry) {
-        const H0: f32 = 270.0;
+        const H0: f32 = 292.0;
         ui.panel(Rect::new(x, y, W, H0));
         let blue = Color::new(0.45, 0.7, 1.0, 1.0);
         let red = Color::new(1.0, 0.5, 0.4, 1.0);
@@ -896,7 +896,7 @@ fn draw_production(
             draw_rectangle(rect.x, rect.y, rect.w, rect.h, Color::new(0.0, 0.0, 0.0, 0.35));
             draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, 1.0, Color::new(1.0, 1.0, 1.0, 0.15));
         };
-        group("Input", y + 32.0, y + 100.0);
+        group("Industrial Power", y + 32.0, y + 100.0);
         row("Total", &format!("{industry:.1} / day"), y + 48.0, WHITE);
         // Rows with a tooltip: a "(?)" after the label, and lit up while
         // hovered.
@@ -953,24 +953,24 @@ fn draw_production(
         }
         // Where it goes: new factories or guns.
         let factory_share = production.factory_share(player);
-        group("Output", y + 144.0, y + 262.0);
+        group("Output", y + 144.0, y + 284.0);
         let y = y + 112.0;
-        row(
-            &format!("Factories {:.0}%", factory_share * 100.0),
-            &format!("{:.1} / day", industry - guns),
-            y + 48.0,
+        row("Factories", &format!("{:.1} / day", industry - guns), y + 48.0, blue);
+        row("Guns", &format!("{guns:.1} / day"), y + 70.0, red);
+        // The split as a two-coloured bar, each end saying what it gives.
+        let new_share = ui.split_slider(
+            "factories",
+            Rect::new(x + 14.0, y + 82.0, W - 28.0, 6.0),
+            factory_share,
             blue,
-        );
-        row(
-            &format!("Guns {:.0}%", (1.0 - factory_share) * 100.0),
-            &format!("{guns:.1} / day"),
-            y + 70.0,
             red,
         );
-        let new_share = ui.slider("factories", Rect::new(x + 14.0, y + 82.0, W - 28.0, 6.0), factory_share);
         if new_share != factory_share {
             commands.push(Command::SetFactoryShare(new_share));
         }
+        row(&format!("Factories {:.0}%", factory_share * 100.0), "", y + 110.0, blue);
+        row("", &format!("Guns {:.0}%", (1.0 - factory_share) * 100.0), y + 110.0, red);
+        let y = y + 22.0;
         let next = match production.hours_to_next_factory(player) {
             Some(hours) => format!("Next factory in {}", countdown(hours.ceil() as u32)),
             None => "No factories being built".to_owned(),
@@ -984,7 +984,7 @@ fn draw_production(
 
     // Guns, and how they split between reinforcing and training.
     if *open == Some(InfoBox::Guns) {
-        const H1: f32 = 98.0;
+        const H1: f32 = 120.0;
         ui.panel(Rect::new(x, y, W, H1));
         draw_text(&format!("Total {guns:.1} / day"), x + 10.0, y + 24.0, 18.0, WHITE);
         // With every division at full strength the reinforce share isn't
@@ -995,29 +995,50 @@ fn draw_production(
         let percent = format!("{:.0}%", share * 100.0);
         let train_percent = format!("{:.0}%", (1.0 - share) * 100.0);
         let training = format!("{:.1} / day", guns - reinforcing);
-        if all_full {
-            // The slider's split isn't used: both shares struck through, with
-            // what happens instead after them.
-            let width = |t: &str| measure_text(t, None, 18, 1.0).width;
-            let struck = |label: &str, old: &str, after: &str, ty: f32, color: Color| {
-                let px = x + 10.0 + width(label);
-                draw_text(label, x + 10.0, ty, 18.0, color);
-                draw_text(old, px, ty, 18.0, color);
-                draw_line(px - 1.0, ty - 5.0, px + width(old) + 1.0, ty - 5.0, 1.5, color);
-                draw_text(after, px + width(old), ty, 18.0, color);
-            };
-            struck("Reinforce ", &percent, " 0% (full strength)", y + 48.0, GRAY);
-            row("", &format!("{reinforcing:.1} / day"), y + 48.0, GRAY);
-            struck("Train ", &train_percent, " 100%", y + 70.0, amber);
-            row("", &training, y + 70.0, amber);
-        } else {
-            row(&format!("Reinforce {percent}"), &format!("{reinforcing:.1} / day"), y + 48.0, green);
-            row(&format!("Train {train_percent}"), &training, y + 70.0, amber);
-        }
-        let new_share = ui.slider("reinforce", Rect::new(x + 14.0, y + 82.0, W - 28.0, 6.0), share);
+        let reinforce_color = if all_full { GRAY } else { green };
+        let reinforce_label = if all_full { "Reinforce (full strength)" } else { "Reinforce" };
+        row(reinforce_label, &format!("{reinforcing:.1} / day"), y + 48.0, reinforce_color);
+        row("Train", &training, y + 70.0, amber);
+        let new_share = ui.split_slider(
+            "reinforce",
+            Rect::new(x + 14.0, y + 82.0, W - 28.0, 6.0),
+            share,
+            green,
+            amber,
+        );
         if new_share != share {
             commands.push(Command::SetReinforceShare(new_share));
         }
+        // The ends of the bar. At full strength the split isn't used: both
+        // shares struck through, with what happens instead after them.
+        let ty = y + 110.0;
+        let width = |t: &str| measure_text(t, None, 18, 1.0).width;
+        // Draws `parts` left to right from `px`, striking through the ones
+        // marked; returns the width used.
+        let draw_parts = |px: f32, parts: &[(&str, bool)], color: Color| {
+            let mut cx = px;
+            for &(text, strike) in parts {
+                draw_text(text, cx, ty, 18.0, color);
+                if strike {
+                    draw_line(cx - 1.0, ty - 5.0, cx + width(text) + 1.0, ty - 5.0, 1.5, color);
+                }
+                cx += width(text);
+            }
+        };
+        let (left, right): (Vec<(&str, bool)>, Vec<(&str, bool)>) = if all_full {
+            (
+                vec![("Reinforce ", false), (&percent, true), (" 0%", false)],
+                vec![("Train ", false), (&train_percent, true), (" 100%", false)],
+            )
+        } else {
+            (
+                vec![("Reinforce ", false), (&percent, false)],
+                vec![("Train ", false), (&train_percent, false)],
+            )
+        };
+        draw_parts(x + 10.0, &left, reinforce_color);
+        let right_w: f32 = right.iter().map(|(t, _)| width(t)).sum();
+        draw_parts(x + W - 10.0 - right_w, &right, amber);
     }
 
     // Logistics: how far the army is from full strength, and how long
