@@ -880,26 +880,33 @@ fn draw_production(
 
     // Industry, and how it splits between factories and guns.
     if *open == Some(InfoBox::Industry) {
-        const H0: f32 = 130.0;
+        const H0: f32 = 174.0;
         ui.panel(Rect::new(x, y, W, H0));
-        draw_text(&format!("Total {industry:.1} / day"), x + 10.0, y + 24.0, 18.0, WHITE);
         let blue = Color::new(0.45, 0.7, 1.0, 1.0);
-        // How many factories stand on the player's land.
-        let count = (production.factory_industry(player) / production::FACTORY_INDUSTRY).round() as u32;
-        let plural = if count == 1 { "y" } else { "ies" };
-        let text = format!("{count} factor{plural}");
-        let w = measure_text(&text, None, 18, 1.0).width;
-        draw_text(&text, x + W - 10.0 - w, y + 24.0, 18.0, blue);
         let red = Color::new(1.0, 0.5, 0.4, 1.0);
-        let factory_share = production.factory_share(player);
+        // Where the industry comes from: the land, and the factories on it.
+        let from_factories = production.factory_industry(player);
+        let count = (from_factories / production::FACTORY_INDUSTRY).round() as u32;
+        let plural = if count == 1 { "y" } else { "ies" };
+        row("Total", &format!("{industry:.1} / day"), y + 24.0, WHITE);
+        row("  From land", &format!("{:.1} / day", industry - from_factories), y + 46.0, LIGHTGRAY);
         row(
-            &format!("Factories {:.0}%", factory_share * 100.0),
+            &format!("  From {count} factor{plural}"),
+            &format!("{from_factories:.1} / day"),
+            y + 68.0,
+            LIGHTGRAY,
+        );
+        // Where it goes: new factories or guns.
+        let factory_share = production.factory_share(player);
+        let y = y + 44.0;
+        row(
+            &format!("To factories {:.0}%", factory_share * 100.0),
             &format!("{:.1} / day", industry - guns),
             y + 48.0,
             blue,
         );
         row(
-            &format!("Guns {:.0}%", (1.0 - factory_share) * 100.0),
+            &format!("To guns {:.0}%", (1.0 - factory_share) * 100.0),
             &format!("{guns:.1} / day"),
             y + 70.0,
             red,
@@ -912,8 +919,8 @@ fn draw_production(
             Some(hours) => format!("Next factory in {}", countdown(hours.ceil() as u32)),
             None => "No factories being built".to_owned(),
         };
-        let built = format!("Factories +{:.0} / day", production.factory_industry(player));
-        row(&next, &built, y + 110.0, LIGHTGRAY);
+        let each = format!("+{:.0} / day each", production::FACTORY_INDUSTRY);
+        row(&next, &each, y + 110.0, LIGHTGRAY);
         let fraction = (production.factory_progress(player) / production::FACTORY_COST).clamp(0.0, 1.0);
         let bar = Rect::new(x + 10.0, y + 118.0, W - 20.0, 6.0);
         draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
