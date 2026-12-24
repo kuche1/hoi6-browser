@@ -656,7 +656,7 @@ fn draw_selection_panel(
 ) -> Option<SelectionClick> {
     const MAX_ROWS: usize = 8;
     const ROW_H: f32 = 26.0;
-    const W: f32 = 700.0;
+    const W: f32 = 760.0;
     let listed: Vec<_> = selection
         .listed()
         .iter()
@@ -709,13 +709,15 @@ fn draw_selection_panel(
         // Org damage per hour it deals attacking and defending, before
         // terrain; both scale with strength.
         let scale = d.strength / units::MAX_STRENGTH;
-        let combat = format!("Atk {:.1} Def {:.1}", units::ATTACK * scale, units::DEFENSE * scale);
+        let attack = format!("Atk {:.1}/{:.1}", units::ATTACK * scale, units::ATTACK);
+        let defense = format!("Def {:.1}/{:.1}", units::DEFENSE * scale, units::DEFENSE);
         let rect = Rect::new(6.0, row_y, W - 12.0, ROW_H);
         let w = rect.w;
         let columns = [
-            (w - 520.0, org.as_str()),
-            (w - 420.0, strength.as_str()),
-            (w - 300.0, combat.as_str()),
+            (w - 610.0, org.as_str()),
+            (w - 505.0, strength.as_str()),
+            (w - 385.0, attack.as_str()),
+            (w - 265.0, defense.as_str()),
             (w - 140.0, orders.as_str()),
         ];
         if ui.row(rect, &d.name(), &columns, selection.is_selected(d.id)) {
