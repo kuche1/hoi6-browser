@@ -6,7 +6,9 @@
 //!    shallows counts as next to it). Fronts with enemy
 //!    divisions next to them are *threatened* and want two divisions;
 //! 2. keeps divisions already on the front where they are and sends the
-//!    rest to the nearest uncovered front province, threatened ones first;
+//!    rest to the nearest uncovered front province, threatened ones first.
+//!    Without enough divisions for every province they spread out along
+//!    the front instead of filling it from one end;
 //! 3. lets rested front divisions push into neighbouring enemy provinces:
 //!    one into each empty one, and together into a defended one when
 //!    their combined organization clearly outmatches the defenders'.
@@ -123,18 +125,30 @@ fn run_country(
     }
 
     // Open slots, threatened first; one round per "layer" so every front
-    // province gets a first division before any gets a second.
+    // province gets a first division before any gets a second. Within a
+    // layer the slots are spread out, so if the divisions run out partway
+    // the ones filled are spread along the front, not bunched at one end.
     let max_want = wanted.values().copied().max().unwrap_or(0);
     let mut slots: Vec<HexCoord> = Vec::new();
     for layer in 1..=max_want {
-        let mut layer_slots: Vec<(usize, HexCoord)> = wanted
-            .iter()
-            .filter(|&(c, &want)| want >= layer && filled.get(c).copied().unwrap_or(0) < layer)
-            .map(|(&c, &want)| (want, c))
+        let filled_to = |c: &HexCoord| filled.get(c).copied().unwrap_or(0);
+        // Provinces already holding a division in this layer.
+        let mut covered: Vec<HexCoord> = wanted
+            .keys()
+            .copied()
+            .filter(|c| filled_to(c) >= layer)
             .collect();
-        // Threatened (want 2) first, then by position for determinism.
-        layer_slots.sort_by_key(|&(want, c)| (std::cmp::Reverse(want), c.row, c.col));
-        slots.extend(layer_slots.into_iter().map(|(_, c)| c));
+        // Threatened (want 2) first, then the rest.
+        for want in (layer..=max_want).rev() {
+            let open: Vec<HexCoord> = wanted
+                .iter()
+                .filter(|&(c, &w)| w == want && filled_to(c) < layer)
+                .map(|(&c, _)| c)
+                .collect();
+            let order = spread_out(open, &covered);
+            covered.extend(&order);
+            slots.extend(order);
+        }
     }
 
     for slot in slots {
@@ -202,6 +216,34 @@ fn run_country(
     }
 }
 
+/// Orders `candidates` so that each one is as far as possible from those
+/// before it and from `covered`: any prefix of the result is spread out
+/// evenly. Ties go to the lowest row, then column, for determinism.
+fn spread_out(mut candidates: Vec<HexCoord>, covered: &[HexCoord]) -> Vec<HexCoord> {
+    candidates.sort_by_key(|c| (c.row, c.col));
+    // Each candidate's distance to the nearest covered province.
+    let mut nearest: Vec<i32> = candidates
+        .iter()
+        .map(|c| covered.iter().map(|k| c.distance(*k)).min().unwrap_or(i32::MAX))
+        .collect();
+    let mut order = Vec::with_capacity(candidates.len());
+    while !candidates.is_empty() {
+        let mut best = 0;
+        for i in 1..candidates.len() {
+            if nearest[i] > nearest[best] {
+                best = i;
+            }
+        }
+        let pick = candidates.remove(best);
+        nearest.remove(best);
+        for (c, d) in candidates.iter().zip(&mut nearest) {
+            *d = (*d).min(c.distance(pick));
+        }
+        order.push(pick);
+    }
+    order
+}
+
 /// Land provinces bordering `from`: its land neighbours, plus land on the
 /// other side of any chain of shallows starting next to it (divisions can
 /// walk across, so for the front that land borders `from` too).
@@ -252,6 +294,41 @@ mod tests {
             units.get(id).unwrap().path.last(),
             Some(&HexCoord::new(2, 0))
         );
+    }
+
+    #[test]
+    fn few_divisions_spread_along_the_front() {
+        // Ten rows of AAA AAA BBB: A's front is the middle column. Five
+        // divisions should cover it evenly, not just its top half.
+        let rows = "AAA AAA BBB\n".repeat(10);
+        let text = format!(
+            "size 3 10\ncountry AAA 1 1 1 A\ncountry BBB 2 2 2 B\ngrid\n{rows}terrain\n{}",
+            "ppp\n".repeat(10)
+        );
+        let map = Map::parse(&text).unwrap();
+        let a = map.owner_at(HexCoord::new(0, 0)).unwrap();
+        let b = map.owner_at(HexCoord::new(2, 0)).unwrap();
+        let mut diplomacy = Diplomacy::default();
+        diplomacy.declare_war(a, b);
+        let mut units = Units::default();
+        let ids: Vec<_> = (0..5).map(|_| units.add(a, HexCoord::new(0, 5))).collect();
+        for &id in &ids {
+            units.set_front(id, Front::Hold);
+        }
+        run(&mut units, &map, &diplomacy, &[a]);
+        let mut rows: Vec<i32> = ids
+            .iter()
+            .map(|&id| {
+                let dest = *units.get(id).unwrap().path.last().unwrap();
+                assert_eq!(dest.col, 1);
+                dest.row
+            })
+            .collect();
+        rows.sort();
+        rows.dedup();
+        assert_eq!(rows.len(), 5, "one per province: {rows:?}");
+        assert!(rows[0] <= 1 && rows[4] >= 8, "both ends covered: {rows:?}");
+        assert!(rows.windows(2).all(|w| w[1] - w[0] <= 3), "no big gaps: {rows:?}");
     }
 
     #[test]
