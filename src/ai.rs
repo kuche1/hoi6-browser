@@ -8,7 +8,9 @@
 //! 2. keeps divisions already on the front where they are and sends the
 //!    rest to the nearest uncovered front province, threatened ones first.
 //!    Without enough divisions for every province they spread out along
-//!    the front instead of filling it from one end;
+//!    the front instead of filling it from one end. Divisions left over
+//!    help on allies' fronts: provinces of co-belligerents (see
+//!    [`Diplomacy::co_belligerents`]) next to its enemies, one each;
 //! 3. lets rested front divisions push into neighbouring enemy provinces:
 //!    one into each empty one, and together into a defended one when
 //!    their combined organization clearly outmatches the defenders'.
@@ -92,7 +94,21 @@ fn run_country(
             wanted.insert(p.coord, if threatened { 2 } else { 1 });
         }
     }
-    if wanted.is_empty() {
+    // Allies' provinces next to this country's enemies, one division each,
+    // filled only once the country's own front is.
+    let allies: Vec<CountryId> = map
+        .countries()
+        .map(|(id, _)| id)
+        .filter(|&id| diplomacy.co_belligerents(country, id))
+        .collect();
+    let allied_front: Vec<HexCoord> = map
+        .provinces()
+        .iter()
+        .filter(|p| p.owner.is_some_and(|o| allies.contains(&o)))
+        .filter(|p| land_across(map, p.coord).into_iter().any(is_enemy))
+        .map(|p| p.coord)
+        .collect();
+    if wanted.is_empty() && allied_front.is_empty() {
         return;
     }
 
@@ -123,6 +139,23 @@ fn run_country(
             unassigned.push((id, dest));
         }
     }
+    // Those helping an ally keep their place too, as long as enough others
+    // are left to fill the gaps in the country's own front.
+    let own_open: usize = wanted
+        .iter()
+        .map(|(c, &want)| want.saturating_sub(filled.get(c).copied().unwrap_or(0)))
+        .sum();
+    let mut allied_filled: Vec<HexCoord> = Vec::new();
+    let total = unassigned.len();
+    unassigned.retain(|&(_, dest)| {
+        let keep = allied_front.contains(&dest)
+            && !allied_filled.contains(&dest)
+            && total - allied_filled.len() > own_open;
+        if keep {
+            allied_filled.push(dest);
+        }
+        !keep
+    });
 
     // Open slots, threatened first; one round per "layer" so every front
     // province gets a first division before any gets a second. Within a
@@ -151,6 +184,16 @@ fn run_country(
         }
     }
 
+    // Then the allies' fronts, spread out and away from the country's own.
+    let allied_open: Vec<HexCoord> = allied_front
+        .iter()
+        .copied()
+        .filter(|c| !allied_filled.contains(c))
+        .collect();
+    let mut covered: Vec<HexCoord> = wanted.keys().copied().collect();
+    covered.extend(&allied_filled);
+    slots.extend(spread_out(allied_open, &covered));
+
     for slot in slots {
         let Some(best) = (0..unassigned.len()).min_by_key(|&i| unassigned[i].1.distance(slot))
         else {
@@ -171,7 +214,7 @@ fn run_country(
                 && (mode == Mode::Ai || d.front == Front::Attack)
                 && d.path.is_empty()
                 && d.org >= ATTACK_MIN_ORG
-                && wanted.contains_key(&d.pos)
+                && (wanted.contains_key(&d.pos) || allied_front.contains(&d.pos))
         })
         .map(|d| (d.id, d.pos, d.org))
         .collect();
@@ -329,6 +372,29 @@ mod tests {
         assert_eq!(rows.len(), 5, "one per province: {rows:?}");
         assert!(rows[0] <= 1 && rows[4] >= 8, "both ends covered: {rows:?}");
         assert!(rows.windows(2).all(|w| w[1] - w[0] <= 3), "no big gaps: {rows:?}");
+    }
+
+    #[test]
+    fn helps_on_an_allys_front() {
+        // AAA BBB CCC: A and B both fight C, but only B borders it, so A's
+        // division goes to B's border province and attacks from there.
+        let text = "size 3 1\ncountry AAA 1 1 1 A\ncountry BBB 2 2 2 B\n\
+                    country CCC 3 3 3 C\ngrid\nAAA BBB CCC\nterrain\nppp\n";
+        let map = Map::parse(text).unwrap();
+        let [a, b, c] = [0, 1, 2].map(|col| map.owner_at(HexCoord::new(col, 0)).unwrap());
+        let mut diplomacy = Diplomacy::default();
+        diplomacy.declare_war(a, c);
+        diplomacy.declare_war(b, c);
+        let mut units = Units::default();
+        let id = units.add(a, HexCoord::new(0, 0));
+        run(&mut units, &map, &diplomacy, &[]);
+        assert_eq!(units.get(id).unwrap().path, vec![HexCoord::new(1, 0)]);
+
+        // Once there and rested, it attacks C.
+        let mut units = Units::default();
+        let id = units.add(a, HexCoord::new(1, 0));
+        run(&mut units, &map, &diplomacy, &[]);
+        assert_eq!(units.get(id).unwrap().path, vec![HexCoord::new(2, 0)]);
     }
 
     #[test]
