@@ -246,9 +246,16 @@ async fn main() {
         }
         draw_info(&mut ui, &game, &session, &phase, selected);
         if let Some(player) = player {
-            if let Some(id) = draw_selection_panel(&mut ui, map, &game.diplomacy, units, &selection)
-            {
-                selection.click_row(id, shift_down());
+            let ids = selection.selected().to_vec();
+            let clicked = draw_selection_panel(&mut ui, map, &game.diplomacy, units, &selection);
+            match clicked {
+                Some(SelectionClick::Row(id)) => selection.click_row(id, shift_down()),
+                Some(SelectionClick::Halt) => commands.push(Command::Halt { ids }),
+                Some(SelectionClick::Front(front)) => {
+                    commands.push(Command::SetFront { ids, front });
+                }
+                Some(SelectionClick::Halve(top)) => selection.halve(top),
+                None => {}
             }
             // Another country's province selected (and no divisions):
             // show that country, with the option to declare war.
@@ -441,15 +448,26 @@ fn shift_down() -> bool {
     is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift)
 }
 
+/// What was clicked in the selection panel.
+enum SelectionClick {
+    /// A division's row.
+    Row(DivisionId),
+    /// Order buttons for the selected divisions; same as their hotkeys.
+    Halt,
+    Front(Front),
+    /// Keep the top half (`true`) or the bottom half.
+    Halve(bool),
+}
+
 /// Bottom-left panel listing the divisions from the clicked province(s),
-/// one row each. Returns the division whose row was clicked.
+/// one row each, with order buttons along the bottom.
 fn draw_selection_panel(
     ui: &mut Ui,
     map: &Map,
     diplomacy: &Diplomacy,
     units: &Units,
     selection: &Selection,
-) -> Option<DivisionId> {
+) -> Option<SelectionClick> {
     const MAX_ROWS: usize = 8;
     const ROW_H: f32 = 26.0;
     const W: f32 = 540.0;
@@ -465,7 +483,7 @@ fn draw_selection_panel(
     let shown = listed.len().min(MAX_ROWS);
     let overflow = listed.len() > MAX_ROWS;
     let rows_h = shown as f32 * (ROW_H + 2.0) + if overflow { 22.0 } else { 0.0 };
-    let h = 36.0 + rows_h + 30.0;
+    let h = 36.0 + rows_h + 44.0;
     let y = screen_height() - h;
     ui.panel(Rect::new(0.0, y, W, h));
 
@@ -474,6 +492,9 @@ fn draw_selection_panel(
     let plural = if total == 1 { "" } else { "s" };
     let title = format!("{n} of {total} division{plural} selected");
     draw_text(&title, 10.0, y + 26.0, 22.0, WHITE);
+    let hint = "R-click: move  Shift: add stop";
+    let hint_w = measure_text(hint, None, 16, 1.0).width;
+    draw_text(hint, W - 10.0 - hint_w, y + 24.0, 16.0, GRAY);
 
     let mut clicked = None;
     let mut row_y = y + 36.0;
@@ -502,7 +523,7 @@ fn draw_selection_panel(
             (w - 140.0, orders.as_str()),
         ];
         if ui.row(rect, &d.name(), &columns, selection.is_selected(d.id)) {
-            clicked = Some(d.id);
+            clicked = Some(SelectionClick::Row(d.id));
         }
         row_y += ROW_H + 2.0;
     }
@@ -510,14 +531,42 @@ fn draw_selection_panel(
         let more = format!("+{} more", listed.len() - MAX_ROWS);
         draw_text(&more, 10.0, row_y + 14.0, 18.0, GRAY);
     }
-    draw_text(
-        "R-click: move  Shift: add stop  H: halt  F: front  G: attack  S/D: half",
-        10.0,
-        y + h - 10.0,
-        16.0,
-        GRAY,
-    );
+    let buttons = [
+        ("Halt", "Stop moving (H)", SelectionClick::Halt),
+        ("Front", "Hold the front line (F)", SelectionClick::Front(Front::Hold)),
+        ("Attack", "Attack along the front (G)", SelectionClick::Front(Front::Attack)),
+        ("Top half", "Keep the top half (S)", SelectionClick::Halve(true)),
+        ("Bot half", "Keep the bottom half (D)", SelectionClick::Halve(false)),
+    ];
+    let gap = 6.0;
+    let bw = (W - 12.0 - gap * (buttons.len() - 1) as f32) / buttons.len() as f32;
+    let by = y + h - 38.0;
+    let mouse = Vec2::from(mouse_position());
+    for (i, (label, tip, click)) in buttons.into_iter().enumerate() {
+        let rect = Rect::new(6.0 + i as f32 * (bw + gap), by, bw, 32.0);
+        if ui.button(rect, label) {
+            clicked = Some(click);
+        }
+        if rect.contains(mouse) {
+            draw_tooltip(tip, rect);
+        }
+    }
     clicked
+}
+
+/// A small label next to `anchor`: above it in the bottom half of the
+/// screen, below it in the top half, kept inside the screen sideways.
+fn draw_tooltip(text: &str, anchor: Rect) {
+    let w = measure_text(text, None, 18, 1.0).width + 16.0;
+    let x = anchor.x.min(screen_width() - w - 4.0).max(0.0);
+    let y = if anchor.y > screen_height() / 2.0 {
+        anchor.y - 30.0
+    } else {
+        anchor.bottom() + 4.0
+    };
+    draw_rectangle(x, y, w, 26.0, Color::new(0.08, 0.08, 0.08, 0.95));
+    draw_rectangle_lines(x, y, w, 26.0, 1.0, LIGHTGRAY);
+    draw_text(text, x + 8.0, y + 18.0, 18.0, WHITE);
 }
 
 /// Top-right panel under the clock: industry, training progress, the
@@ -846,10 +895,8 @@ fn draw_clock(ui: &mut Ui, clock: &Clock, controls: bool) -> Vec<Command> {
             if ui.button(rect, label) {
                 commands.push(command);
             }
-            // The tooltip goes where it fits in the panel, right-aligned.
             if rect.contains(mouse) {
-                let width = measure_text(tip, None, 16, 1.0).width;
-                draw_text(tip, x + W - 10.0 - width, 76.0, 16.0, LIGHTGRAY);
+                draw_tooltip(tip, rect);
             }
         }
     } else {
