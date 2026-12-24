@@ -702,19 +702,28 @@ fn draw_production(
     let share = production.reinforce_share(player);
     let all_full = !units.has_damaged(player);
     let reinforcing = if all_full { 0.0 } else { industry * share };
-    let (reinforce, reinforce_color) = if all_full {
-        (format!("Reinforce {:.0}% (fully mustered)", share * 100.0), GRAY)
+    let percent = format!("{:.0}%", share * 100.0);
+    let train_percent = format!("{:.0}%", (1.0 - share) * 100.0);
+    let training = format!("{:.1} / day", industry - reinforcing);
+    if all_full {
+        // The slider's split isn't used: both shares struck through, with
+        // what happens instead after them.
+        let width = |t: &str| measure_text(t, None, 18, 1.0).width;
+        let struck = |label: &str, old: &str, after: &str, ty: f32, color: Color| {
+            let px = x + 10.0 + width(label);
+            draw_text(label, x + 10.0, ty, 18.0, color);
+            draw_text(old, px, ty, 18.0, color);
+            draw_line(px - 1.0, ty - 5.0, px + width(old) + 1.0, ty - 5.0, 1.5, color);
+            draw_text(after, px + width(old), ty, 18.0, color);
+        };
+        struck("Reinforce ", &percent, " (full strength)", y + 48.0, GRAY);
+        row("", &format!("{reinforcing:.1} / day"), y + 48.0, GRAY);
+        struck("Train ", &train_percent, " 100%", y + 70.0, amber);
+        row("", &training, y + 70.0, amber);
     } else {
-        (format!("Reinforce {:.0}%", share * 100.0), green)
-    };
-    let train_share = if all_full { 1.0 } else { 1.0 - share };
-    row(&reinforce, &format!("{reinforcing:.1} / day"), y + 48.0, reinforce_color);
-    row(
-        &format!("Train {:.0}%", train_share * 100.0),
-        &format!("{:.1} / day", industry - reinforcing),
-        y + 70.0,
-        amber,
-    );
+        row(&format!("Reinforce {percent}"), &format!("{reinforcing:.1} / day"), y + 48.0, green);
+        row(&format!("Train {train_percent}"), &training, y + 70.0, amber);
+    }
     let new_share = ui.slider("reinforce", Rect::new(x + 14.0, y + 82.0, W - 28.0, 6.0), share);
     if new_share != share {
         commands.push(Command::SetReinforceShare(new_share));
