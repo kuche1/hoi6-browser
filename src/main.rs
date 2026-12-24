@@ -673,7 +673,7 @@ fn draw_production(
 fn draw_country_panel(ui: &mut Ui, game: &Game, player: CountryId, other: CountryId) -> bool {
     let (map, diplomacy) = (&game.map, &game.diplomacy);
     const W: f32 = 380.0;
-    const H: f32 = 116.0;
+    const H: f32 = 140.0;
     let x = (screen_width() - W) / 2.0;
     let y = screen_height() - H - 20.0;
     ui.panel(Rect::new(x, y, W, H));
@@ -687,13 +687,49 @@ fn draw_country_panel(ui: &mut Ui, game: &Game, player: CountryId, other: Countr
     }
     draw_text(&provinces, x + 16.0, y + 64.0, 18.0, LIGHTGRAY);
 
-    if diplomacy.at_war(player, other) {
-        let red = Color::new(1.0, 0.4, 0.35, 1.0);
-        draw_text("At war", x + 16.0, y + 96.0, 24.0, red);
+    // Who else this country fights; a war with the player is shown below.
+    let red = Color::new(1.0, 0.4, 0.35, 1.0);
+    let at_war_with_player = diplomacy.at_war(player, other);
+    let enemies: Vec<&str> = diplomacy
+        .enemies(other)
+        .filter(|&e| e != player)
+        .map(|e| map.country(e).name.as_str())
+        .collect();
+    let (wars, color) = match (enemies.is_empty(), at_war_with_player) {
+        (true, false) => ("At peace".to_owned(), LIGHTGRAY),
+        (true, true) => ("No other wars".to_owned(), LIGHTGRAY),
+        (false, false) => (fit_list("At war with: ", &enemies, W - 32.0, 18), red),
+        (false, true) => (fit_list("Also at war with: ", &enemies, W - 32.0, 18), red),
+    };
+    draw_text(&wars, x + 16.0, y + 88.0, 18.0, color);
+
+    if at_war_with_player {
+        draw_text("At war with you", x + 16.0, y + 122.0, 24.0, red);
         false
     } else {
-        ui.button(Rect::new(x + 16.0, y + 74.0, W - 32.0, 30.0), "Declare war")
+        ui.button(Rect::new(x + 16.0, y + 100.0, W - 32.0, 30.0), "Declare war")
     }
+}
+
+/// `prefix` and then `names` joined with commas, cut short with "+N more"
+/// if it would be wider than `max_width` at text size `size`.
+fn fit_list(prefix: &str, names: &[&str], max_width: f32, size: u16) -> String {
+    let width = |s: &str| measure_text(s, None, size, 1.0).width;
+    let full = format!("{prefix}{}", names.join(", "));
+    if width(&full) <= max_width {
+        return full;
+    }
+    for shown in (1..names.len()).rev() {
+        let s = format!(
+            "{prefix}{}  +{} more",
+            names[..shown].join(", "),
+            names.len() - shown
+        );
+        if width(&s) <= max_width {
+            return s;
+        }
+    }
+    format!("{prefix}{} countries", names.len())
 }
 
 /// What the start screen chose.
