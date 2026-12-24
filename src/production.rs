@@ -3,8 +3,9 @@
 //! Each country's provinces, and the factories standing on them, produce
 //! industry every hour. A share of it (the "factory share") builds more
 //! factories: every `FACTORY_COST` spent puts one, worth
-//! `FACTORY_INDUSTRY` per day, in the country's city with the fewest
-//! (other land if it has no cities). Factories belong to the land: whoever
+//! `FACTORY_INDUSTRY` per day, on a random province of the country: a
+//! city with `URBAN_FACTORY_CHANCE`, otherwise other land, favouring
+//! provinces with fewer factories. Factories belong to the land: whoever
 //! holds the province gets their industry. The rest makes guns. A share of the guns
 //! (set per country, the "reinforce share") refills lost strength of its
 //! divisions; the rest, plus whatever reinforcement didn't need, trains
@@ -46,6 +47,9 @@ fn rural_weight(terrain: Terrain) -> f32 {
 pub const FACTORY_COST: f32 = 1000.0;
 /// ...and the industry per day it adds.
 pub const FACTORY_INDUSTRY: f32 = 2.0;
+/// Chance a new factory goes to a city (when the country has both
+/// cities and other land).
+pub const URBAN_FACTORY_CHANCE: f32 = 0.8;
 /// Factory share countries start with.
 pub const DEFAULT_FACTORY_SHARE: f32 = 0.25;
 
@@ -85,6 +89,9 @@ pub struct Production {
     /// Industry put into each country's next factory.
     #[serde(default)]
     factory_progress: HashMap<CountryId, f32>,
+    /// State of the random numbers placing factories.
+    #[serde(default)]
+    rng: u64,
 }
 
 impl Production {
@@ -103,6 +110,7 @@ impl Production {
             factory_share: HashMap::new(),
             factories: HashMap::new(),
             factory_industry: Vec::new(),
+            rng: 0,
             factory_progress: HashMap::new(),
         }
     }
@@ -138,15 +146,49 @@ impl Production {
         self.factory_industry = from_factories;
     }
 
-    /// Where `country`'s next factory goes: its city with the fewest
-    /// factories, or other land if it has no cities; ties by position.
-    fn factory_site(&self, map: &Map, country: CountryId) -> Option<HexCoord> {
-        let own = || map.provinces().iter().filter(move |p| p.owner == Some(country));
-        let fewest = |it: &mut dyn Iterator<Item = &crate::map::Province>| {
-            it.map(|p| p.coord)
-                .min_by_key(|&c| (self.factories_at(c), c.row, c.col))
-        };
-        fewest(&mut own().filter(|p| p.terrain == Terrain::Urban)).or_else(|| fewest(&mut own()))
+    /// Seeds the random numbers that place factories.
+    pub fn seed(&mut self, seed: u64) {
+        self.rng = seed;
+    }
+
+    /// A random number in 0..1 (SplitMix64).
+    fn random(&mut self) -> f32 {
+        self.rng = self.rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.rng;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        (z >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    /// Where `country`'s next factory goes: a city with
+    /// `URBAN_FACTORY_CHANCE` (always if it has only cities, never if it
+    /// has none), otherwise other land. Within those, a random province,
+    /// one with fewer factories more likely.
+    fn factory_site(&mut self, map: &Map, country: CountryId) -> Option<HexCoord> {
+        let mut cities = Vec::new();
+        let mut others = Vec::new();
+        for p in map.provinces().iter().filter(|p| p.owner == Some(country)) {
+            if p.terrain == Terrain::Urban {
+                cities.push(p.coord);
+            } else {
+                others.push(p.coord);
+            }
+        }
+        let to_city = !cities.is_empty() && (others.is_empty() || self.random() < URBAN_FACTORY_CHANCE);
+        let pool = if to_city { cities } else { others };
+        let weights: Vec<f32> = pool
+            .iter()
+            .map(|&c| 1.0 / (1.0 + self.factories_at(c) as f32))
+            .collect();
+        let mut pick = self.random() * weights.iter().sum::<f32>();
+        for (&c, w) in pool.iter().zip(&weights) {
+            if pick < *w {
+                return Some(c);
+            }
+            pick -= w;
+        }
+        pool.last().copied()
     }
 
     pub fn factory_share(&self, country: CountryId) -> f32 {
@@ -263,14 +305,16 @@ impl Production {
                 *built -= FACTORY_COST;
                 new += 1;
             }
-            if new > 0 {
+            for _ in 0..new {
                 match self.factory_site(map, id) {
-                    Some(at) => *self.factories.entry(at).or_default() += new,
+                    Some(at) => *self.factories.entry(at).or_default() += 1,
                     // No land left: nowhere to build.
                     None => {
                         self.factory_progress.insert(id, 0.0);
                     }
                 }
+            }
+            if new > 0 {
                 self.update_industry(map);
             }
 
@@ -472,10 +516,25 @@ puppp
             p.tick(&map, &mut units);
         }
         assert_eq!(p.factory_industry(a), FACTORY_INDUSTRY);
-        // In A's city, the urban province at (1, 0).
-        assert_eq!(p.factories_at(HexCoord::new(1, 0)), 1);
         assert!((p.industry(a) - (base + FACTORY_INDUSTRY)).abs() < 1e-4);
         assert_eq!(p.progress(a), 0.0, "nothing went to guns");
+    }
+
+    #[test]
+    fn factories_mostly_go_to_cities() {
+        // A has one city, (1, 0), and three other provinces.
+        let (map, a, _) = setup();
+        let mut p = Production::new(&map);
+        p.seed(7);
+        let city = HexCoord::new(1, 0);
+        let (mut in_city, mut elsewhere) = (0, 0);
+        for _ in 0..1000 {
+            let site = p.factory_site(&map, a).unwrap();
+            assert_eq!(map.owner_at(site), Some(a));
+            if site == city { in_city += 1 } else { elsewhere += 1 }
+        }
+        assert!((740..=860).contains(&in_city), "{in_city} in the city");
+        assert!(elsewhere > 0);
     }
 
     #[test]

@@ -80,10 +80,13 @@ impl Game {
     pub fn new(scenario: usize) -> Self {
         let s = &SCENARIOS[scenario];
         let map = Map::parse(s.data).expect("bundled map is valid");
+        let mut production = Production::new(&map);
+        // A different factory placement every game.
+        production.seed((macroquad::miniquad::date::now() * 1000.0) as u64);
         Self {
             scenario,
             units: Units::spawn_initial(&map),
-            production: Production::new(&map),
+            production,
             diplomacy: Diplomacy::default(),
             clock: Clock::new(s.start),
             players: Vec::new(),
