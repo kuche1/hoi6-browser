@@ -898,9 +898,22 @@ fn draw_production(
         };
         group("Input", y + 32.0, y + 100.0);
         row("Total", &format!("{industry:.1} / day"), y + 48.0, WHITE);
-        row("Land", &format!("{:.1} / day", industry - from_factories), y + 70.0, LIGHTGRAY);
+        // Rows with a tooltip: a "(?)" after the label, and lit up while
+        // hovered.
         let mouse = Vec2::from(mouse_position());
         let land_row = Rect::new(x + 4.0, y + 55.0, W - 8.0, 22.0);
+        let factory_row = Rect::new(x + 4.0, y + 77.0, W - 8.0, 22.0);
+        for r in [land_row, factory_row] {
+            if r.contains(mouse) {
+                draw_rectangle(r.x, r.y, r.w, r.h, Color::new(1.0, 1.0, 1.0, 0.1));
+            }
+        }
+        let help_mark = |label: &str, ty: f32| {
+            let lw = measure_text(label, None, 18, 1.0).width;
+            draw_text("(?)", x + 10.0 + lw + 6.0, ty, 16.0, Color::new(0.45, 0.7, 1.0, 1.0));
+        };
+        row("Land", &format!("{:.1} / day", industry - from_factories), y + 70.0, LIGHTGRAY);
+        help_mark("Land", y + 70.0);
         if land_row.contains(mouse) {
             let (urban, rural) = production::land_sources(map, player);
             let tip = format!(
@@ -920,13 +933,14 @@ fn draw_production(
             );
             ui.tooltip(&tip, land_row);
         }
+        let factory_label = format!("{count} Factor{plural}");
         row(
-            &format!("{count} factor{plural} (+{:.0} / day each)", production::FACTORY_INDUSTRY),
+            &factory_label,
             &format!("{from_factories:.1} / day"),
             y + 92.0,
             LIGHTGRAY,
         );
-        let factory_row = Rect::new(x + 4.0, y + 77.0, W - 8.0, 22.0);
+        help_mark(&factory_label, y + 92.0);
         if factory_row.contains(mouse) {
             let tip = format!(
                 "Each factory adds +{:.0} industry / day.\n\
