@@ -749,7 +749,7 @@ fn draw_selection_panel(
 /// Days of army strength the logistics graph shows.
 const HISTORY_DAYS: usize = 180;
 /// Height of the logistics graph.
-const GRAPH_H: f32 = 60.0;
+const GRAPH_H: f32 = 110.0;
 
 /// The player's army strength (0..=1) once a game day, for the
 /// logistics graph. Kept by the client, so it starts when the game is
@@ -793,7 +793,7 @@ fn draw_strength_graph(rect: Rect, history: &StrengthHistory, color: Color) {
     let plot = Rect::new(rect.x + GUTTER, rect.y, rect.w - GUTTER, rect.h);
     draw_rectangle(plot.x, plot.y, plot.w, plot.h, Color::new(0.0, 0.0, 0.0, 0.5));
     let guide = Color::new(1.0, 1.0, 1.0, 0.12);
-    for (level, label) in [(0.0, "0%"), (0.5, "50%"), (1.0, "100%")] {
+    for (level, label) in [(0.0, "0%"), (0.25, "25%"), (0.5, "50%"), (0.75, "75%"), (1.0, "100%")] {
         let gy = plot.y + plot.h * (1.0 - level);
         draw_line(plot.x, gy, plot.x + plot.w, gy, 1.0, guide);
         let dims = measure_text(label, None, 14, 1.0);
