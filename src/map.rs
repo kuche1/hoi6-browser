@@ -99,7 +99,13 @@ impl Terrain {
 pub enum MapMode {
     Political,
     Terrain,
+    /// Countries dimmed, provinces with factories from yellow to orange
+    /// (for more), with the count written on them when zoomed in.
+    Factories,
 }
+
+/// Factories at which the factory map mode's color is deepest.
+const FACTORY_SCALE_MAX: f32 = 5.0;
 
 /// Index into [`Map::countries`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -416,8 +422,11 @@ impl Map {
         selected: Option<HexCoord>,
         hovered: Option<HexCoord>,
         highlight: Option<CountryId>,
+        factories: impl Fn(HexCoord) -> u32,
     ) {
         let size = HEX_SIZE * camera.zoom;
+        // Factory counts to write on hexes, once the hexes are drawn.
+        let mut counts: Vec<(Vec2, u32)> = Vec::new();
         // Faint per-hex grid only when zoomed in enough to see it.
         let grid = if camera.zoom > 0.6 { 1.0 } else { 0.0 };
         let (sw, sh) = (screen_width(), screen_height());
@@ -442,6 +451,18 @@ impl Map {
             let mut fill = match mode {
                 MapMode::Political => self.country(owner).color,
                 MapMode::Terrain => p.terrain.color(),
+                MapMode::Factories => match factories(p.coord) {
+                    0 => {
+                        let dim = mix(self.country(owner).color, Color::new(0.2, 0.2, 0.2, 1.0), 0.75);
+                        // Cities a touch lighter: where factories go.
+                        if p.terrain == Terrain::Urban { lighten(dim, 0.2) } else { dim }
+                    }
+                    n => {
+                        counts.push((pos, n));
+                        let t = (n as f32 / FACTORY_SCALE_MAX).min(1.0);
+                        mix(Color::new(1.0, 0.9, 0.35, 1.0), Color::new(1.0, 0.45, 0.1, 1.0), t)
+                    }
+                },
             };
             if highlight == Some(owner) {
                 fill = lighten(fill, 0.3);
@@ -461,6 +482,17 @@ impl Map {
             }
         }
 
+        // Numbers only when hexes are big enough to hold them.
+        if size >= 9.0 {
+            let font = (size * 1.5).min(30.0);
+            for (pos, n) in counts {
+                let text = n.to_string();
+                let dims = measure_text(&text, None, font as u16, 1.0);
+                let (x, y) = (pos.x - dims.width / 2.0, pos.y + dims.offset_y / 2.0);
+                draw_text(&text, x, y, font, BLACK);
+            }
+        }
+
         if let Some(sel) = selected.filter(|c| self.get(*c).is_some()) {
             let pos = camera.world_to_screen(sel.to_world(HEX_SIZE));
             draw_poly_lines(pos.x, pos.y, 6, size, 90.0, 3.0, YELLOW);
@@ -475,6 +507,16 @@ const NEIGHBOR_DIRECTIONS: [f32; 6] = [0.0, 180.0, 240.0, 300.0, 120.0, 60.0];
 /// Corner of a pointy-top hex at `deg` degrees from its center.
 fn hex_corner(center: Vec2, deg: f32) -> Vec2 {
     center + Vec2::from_angle(deg.to_radians()) * HEX_SIZE
+}
+
+/// `a` blended toward `b` by `t` (0: all `a`, 1: all `b`).
+fn mix(a: Color, b: Color, t: f32) -> Color {
+    Color::new(
+        a.r + (b.r - a.r) * t,
+        a.g + (b.g - a.g) * t,
+        a.b + (b.b - a.b) * t,
+        a.a + (b.a - a.a) * t,
+    )
 }
 
 fn lighten(c: Color, amount: f32) -> Color {

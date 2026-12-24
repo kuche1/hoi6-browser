@@ -241,11 +241,14 @@ async fn main() {
                 selected = None;
             }
         }
-        if is_key_pressed(KeyCode::Key1) {
+        if is_key_pressed(KeyCode::F1) {
             mode = MapMode::Political;
         }
-        if is_key_pressed(KeyCode::Key2) {
+        if is_key_pressed(KeyCode::F2) {
             mode = MapMode::Terrain;
+        }
+        if is_key_pressed(KeyCode::F3) {
+            mode = MapMode::Factories;
         }
         if matches!(phase, Phase::Playing { .. }) && controls_clock {
             if is_key_pressed(KeyCode::Space) {
@@ -269,7 +272,8 @@ async fn main() {
         };
 
         clear_background(Color::from_rgba(20, 30, 45, 255));
-        map.draw(&camera, mode, selected, hovered, highlight);
+        let production = &game.production;
+        map.draw(&camera, mode, selected, hovered, highlight, |c| production.factories_at(c));
         if let Some(player) = player {
             draw_front_line(map, &game.diplomacy, units, &camera, player);
         }
@@ -459,7 +463,7 @@ fn draw_info(
     }
 
     draw_text(
-        "Pan: right drag / arrows   Zoom: wheel   Map: 1/2",
+        "Pan: right drag / arrows   Zoom: wheel   Map: F1/F2/F3",
         10.0,
         78.0,
         18.0,
