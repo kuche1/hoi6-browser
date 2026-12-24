@@ -807,7 +807,9 @@ fn draw_strength_graph(rect: Rect, history: &StrengthHistory, color: Color) {
     // As dark as the panel's bars.
     draw_rectangle(plot.x, plot.y, plot.w, plot.h, Color::new(0.0, 0.0, 0.0, 0.7));
     let guide = Color::new(1.0, 1.0, 1.0, 0.12);
-    for (level, label) in [(0.0, "0%"), (0.25, "25%"), (0.5, "50%"), (0.75, "75%"), (1.0, "100%")] {
+    for tenth in 0..=10 {
+        let level = tenth as f32 / 10.0;
+        let label = &format!("{}%", tenth * 10);
         let gy = plot.y + plot.h * (1.0 - level);
         draw_line(plot.x, gy, plot.x + plot.w, gy, 1.0, guide);
         let dims = measure_text(label, None, 16, 1.0);
