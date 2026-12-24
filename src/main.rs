@@ -1193,9 +1193,9 @@ fn draw_production(
         let fill = if target > 0.0 { stock / target } else { 0.0 };
         // Up to the largest target, or higher if it holds more than that.
         let peak = history.stockpile.iter().copied().fold(share, f32::max);
-        let graph_top = (peak.max(production::MAX_STOCKPILE_SHARE) / 0.05).ceil() * 0.05;
+        let graph_top = (peak.max(production::MAX_STOCKPILE_SHARE) / 0.02).ceil() * 0.02;
         let top = top + SECTION_H + 32.0;
-        section("Stockpile", top, &text, &figure, fill, &history.stockpile, graph_top, 0.05, STOCK_COLOR);
+        section("Stockpile", top, &text, &figure, fill, &history.stockpile, graph_top, 0.02, STOCK_COLOR);
     }
 
     // Train units: the next division.
