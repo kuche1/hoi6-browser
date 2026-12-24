@@ -783,7 +783,7 @@ const GRAPH_H: f32 = 180.0;
 /// ...and of the stockpile.
 const STOCK_GRAPH_H: f32 = 100.0;
 /// Color of the stockpile in the Guns and Logistics boxes.
-const STOCK_COLOR: Color = Color::new(0.55, 0.75, 0.95, 1.0);
+const STOCK_COLOR: Color = Color::new(0.8, 0.6, 0.95, 1.0);
 
 /// The player's army strength (0..=1) once a game day, for the
 /// logistics graph. Kept by the client, so it starts when the game is
@@ -1148,7 +1148,7 @@ fn draw_production(
         }
         let stock = production.stockpile(player);
         let target = production.stockpile_target(player, units);
-        row("Stockpiled", &format!("{stock:.0} / {target:.0}"), y + 232.0, LIGHTGRAY);
+        row("Stockpiled", &format!("{stock:.1} / {target:.1}"), y + 232.0, LIGHTGRAY);
         let fraction = if target > 0.0 { (stock / target).min(1.0) } else { 0.0 };
         let bar = Rect::new(x + 10.0, y + 240.0, W - 20.0, 6.0);
         draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
@@ -1179,7 +1179,7 @@ fn draw_production(
         let stock = production.stockpile(player);
         let target = production.stockpile_target(player, units);
         let share = if full > 0.0 { stock / full } else { 0.0 };
-        let text = format!("{stock:.0} / {target:.0} ({:.1}% of army)", share * 100.0);
+        let text = format!("{stock:.1} / {target:.1} ({:.1}% of army)", share * 100.0);
         row("Stockpile", &text, y + 24.0, STOCK_COLOR);
         // Up to the largest target, or higher if it holds more than that.
         let peak = history.stockpile.iter().copied().fold(share, f32::max);
