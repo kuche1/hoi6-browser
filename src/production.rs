@@ -41,6 +41,8 @@ fn rural_weight(terrain: Terrain) -> f32 {
 pub const DEFAULT_REINFORCE_SHARE: f32 = 0.6;
 /// Lowest share of full strength new divisions may be deployed at.
 pub const MIN_DEPLOY_STRENGTH: f32 = 0.3;
+/// Share of full strength new divisions are deployed at unless changed.
+pub const DEFAULT_DEPLOY_STRENGTH: f32 = 0.8;
 
 #[derive(Serialize, Deserialize)]
 pub struct Production {
@@ -97,7 +99,10 @@ impl Production {
 
     /// Share of full strength `country`'s new divisions are deployed at.
     pub fn deploy_strength(&self, country: CountryId) -> f32 {
-        self.deploy_strength.get(&country).copied().unwrap_or(1.0)
+        self.deploy_strength
+            .get(&country)
+            .copied()
+            .unwrap_or(DEFAULT_DEPLOY_STRENGTH)
     }
 
     pub fn set_deploy_strength(&mut self, country: CountryId, share: f32) {
