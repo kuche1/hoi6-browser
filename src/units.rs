@@ -807,7 +807,11 @@ impl Units {
         // Every moving division: an arrow from its counter to the next
         // province that fills up as the division gets there. Drawn on top,
         // since counters cover most of the gap between neighbouring hexes.
-        for d in &self.divisions {
+        // Selected divisions' arrows are outlined in yellow and drawn last,
+        // so in a stack going different ways it's clear whose is whose.
+        let (picked, others): (Vec<&Division>, Vec<&Division>) =
+            self.divisions.iter().partition(|d| selected.contains(&d.id));
+        for (d, highlight) in others.into_iter().map(|d| (d, false)).chain(picked.into_iter().map(|d| (d, true))) {
             let Some(&next) = d.path.first() else {
                 continue;
             };
@@ -842,13 +846,13 @@ impl Units {
                 .collect();
             if d.retreating {
                 let fraction = d.step_fraction(map).unwrap_or(0.0);
-                draw_arrow(start, to, fraction, RETREAT_COLOR);
+                draw_arrow(start, to, fraction, RETREAT_COLOR, highlight);
             } else if !defenders.is_empty() {
                 // Fill shows how worn down the defenders are.
                 let avg = defenders.iter().sum::<f32>() / defenders.len() as f32;
-                draw_arrow(start, to, 1.0 - avg / MAX_ORG, ATTACK_COLOR);
+                draw_arrow(start, to, 1.0 - avg / MAX_ORG, ATTACK_COLOR, highlight);
             } else if let Some(fraction) = d.step_fraction(map) {
-                draw_arrow(start, to, fraction, PROGRESS_COLOR);
+                draw_arrow(start, to, fraction, PROGRESS_COLOR, highlight);
             }
         }
     }
@@ -907,12 +911,24 @@ fn draw_status_bars(center: Vec2, w: f32, h: f32, org: f32, strength: f32) {
 
 /// Arrow from `from` to `to`: a dark track with a `color` fill covering
 /// `fraction` of it, and an arrowhead at `to`.
-fn draw_arrow(from: Vec2, to: Vec2, fraction: f32, color: Color) {
+fn draw_arrow(from: Vec2, to: Vec2, fraction: f32, color: Color, highlight: bool) {
     let dir = (to - from).normalize_or_zero();
     let side = dir.perp();
     let head = (from.distance(to) * 0.45).clamp(5.0, 10.0);
     let base = to - dir * head;
     let filled = from + (base - from) * fraction.min(1.0);
+    let (left, right) = (base + side * head * 0.7, base - side * head * 0.7);
+    if highlight {
+        // A yellow rim around the whole arrow, like a selected counter's.
+        draw_line(from.x, from.y, base.x, base.y, 11.0, YELLOW);
+        let grow = 2.5;
+        draw_triangle(
+            to + dir * grow,
+            left + (side - dir) * grow,
+            right - (side + dir) * grow,
+            YELLOW,
+        );
+    }
     draw_line(from.x, from.y, base.x, base.y, 7.0, PROGRESS_BACK);
     draw_line(from.x, from.y, filled.x, filled.y, 4.0, color);
     let head_color = if fraction >= 1.0 {
@@ -920,7 +936,6 @@ fn draw_arrow(from: Vec2, to: Vec2, fraction: f32, color: Color) {
     } else {
         PROGRESS_BACK
     };
-    let (left, right) = (base + side * head * 0.7, base - side * head * 0.7);
     draw_triangle(to, left, right, head_color);
     // Outline in the arrow's color, so an unfilled head still shows
     // against dark counters.

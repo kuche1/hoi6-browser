@@ -737,6 +737,12 @@ fn draw_production(
     let industry = production.industry(player);
     draw_text(&format!("Industry  {industry:.1} / day"), x + 10.0, y + 24.0, 20.0, WHITE);
     let blue = Color::new(0.45, 0.7, 1.0, 1.0);
+    // How many factories stand on the player's land.
+    let count = (production.factory_industry(player) / production::FACTORY_INDUSTRY).round() as u32;
+    let plural = if count == 1 { "y" } else { "ies" };
+    let text = format!("{count} factor{plural}");
+    let w = measure_text(&text, None, 18, 1.0).width;
+    draw_text(&text, x + W - 10.0 - w, y + 24.0, 18.0, blue);
     let red = Color::new(1.0, 0.5, 0.4, 1.0);
     let factory_share = production.factory_share(player);
     let guns = production.guns(player);
