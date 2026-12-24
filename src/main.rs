@@ -880,7 +880,7 @@ fn draw_production(
 
     // Industry, and how it splits between factories and guns.
     if *open == Some(InfoBox::Industry) {
-        const H0: f32 = 174.0;
+        const H0: f32 = 218.0;
         ui.panel(Rect::new(x, y, W, H0));
         let blue = Color::new(0.45, 0.7, 1.0, 1.0);
         let red = Color::new(1.0, 0.5, 0.4, 1.0);
@@ -889,16 +889,16 @@ fn draw_production(
         let count = (from_factories / production::FACTORY_INDUSTRY).round() as u32;
         let plural = if count == 1 { "y" } else { "ies" };
         row("Total", &format!("{industry:.1} / day"), y + 24.0, WHITE);
-        row("  From land", &format!("{:.1} / day", industry - from_factories), y + 46.0, LIGHTGRAY);
+        row("From land", &format!("{:.1} / day", industry - from_factories), y + 46.0, LIGHTGRAY);
         row(
-            &format!("  From {count} factor{plural}"),
+            &format!("From {count} factor{plural}"),
             &format!("{from_factories:.1} / day"),
             y + 68.0,
             LIGHTGRAY,
         );
         // Where it goes: new factories or guns.
         let factory_share = production.factory_share(player);
-        let y = y + 44.0;
+        let y = y + 66.0;
         row(
             &format!("To factories {:.0}%", factory_share * 100.0),
             &format!("{:.1} / day", industry - guns),
@@ -920,9 +920,9 @@ fn draw_production(
             None => "No factories being built".to_owned(),
         };
         let each = format!("+{:.0} / day each", production::FACTORY_INDUSTRY);
-        row(&next, &each, y + 110.0, LIGHTGRAY);
+        row(&next, &each, y + 132.0, LIGHTGRAY);
         let fraction = (production.factory_progress(player) / production::FACTORY_COST).clamp(0.0, 1.0);
-        let bar = Rect::new(x + 10.0, y + 118.0, W - 20.0, 6.0);
+        let bar = Rect::new(x + 10.0, y + 140.0, W - 20.0, 6.0);
         draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
         draw_rectangle(bar.x, bar.y, bar.w * fraction, bar.h, blue);
     }
