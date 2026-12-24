@@ -195,7 +195,8 @@ async fn main() {
         // they spread along the border with it automatically (see
         // `ai::run`); F twice, along the borders with every enemy. G does
         // the same, and they also attack once at war.
-        if is_key_pressed(KeyCode::F) {
+        // Z works like F, as in other grand strategy games.
+        if is_key_pressed(KeyCode::F) || is_key_pressed(KeyCode::Z) {
             pick_front(&mut picking_front, &mut commands, &ids, Front::Hold);
         }
         if is_key_pressed(KeyCode::G) {
@@ -285,7 +286,7 @@ async fn main() {
         if let Some(front) = picking_front {
             let (key, verb) = match front {
                 Front::Attack => ("G", "to attack"),
-                _ => ("F", "to hold the border with"),
+                _ => ("F/Z", "to hold the border with"),
             };
             let hint = format!("Click a country {verb}  ({key}: all enemies)");
             ui.tooltip(&hint, Rect::new(mouse.x + 16.0, mouse.y + 8.0, 0.0, 16.0));
@@ -658,7 +659,7 @@ fn draw_selection_panel(
     }
     let buttons = [
         ("Halt", "Stop moving (H)", SelectionClick::Halt),
-        ("Front Def", "Hold the border with a country (F)", SelectionClick::Front(Front::Hold)),
+        ("Front Def", "Hold the border with a country (F or Z)", SelectionClick::Front(Front::Hold)),
         ("Front Atk", "Attack across the border with a country (G)", SelectionClick::Front(Front::Attack)),
         ("Top Half", "Keep the top half (S)", SelectionClick::Halve(true)),
         ("Bot Half", "Keep the bottom half (D)", SelectionClick::Halve(false)),
