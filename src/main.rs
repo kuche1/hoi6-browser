@@ -793,17 +793,16 @@ impl StrengthHistory {
 /// gutter on the left, so the line never covers them.
 fn draw_strength_graph(rect: Rect, history: &StrengthHistory, color: Color) {
     const GUTTER: f32 = 42.0;
-    // A solid backing, so the map doesn't show through behind the labels.
-    draw_rectangle(rect.x - 4.0, rect.y - 6.0, rect.w + 8.0, rect.h + 30.0, Color::new(0.08, 0.08, 0.1, 1.0));
     let plot = Rect::new(rect.x + GUTTER, rect.y, rect.w - GUTTER, rect.h);
-    draw_rectangle(plot.x, plot.y, plot.w, plot.h, Color::new(0.0, 0.0, 0.0, 0.6));
+    // As dark as the panel's bars.
+    draw_rectangle(plot.x, plot.y, plot.w, plot.h, Color::new(0.0, 0.0, 0.0, 0.7));
     let guide = Color::new(1.0, 1.0, 1.0, 0.12);
     for (level, label) in [(0.0, "0%"), (0.25, "25%"), (0.5, "50%"), (0.75, "75%"), (1.0, "100%")] {
         let gy = plot.y + plot.h * (1.0 - level);
         draw_line(plot.x, gy, plot.x + plot.w, gy, 1.0, guide);
         let dims = measure_text(label, None, 16, 1.0);
         let ty = (gy + dims.offset_y / 2.0).clamp(rect.y + dims.offset_y, rect.y + rect.h);
-        draw_text(label, plot.x - 5.0 - dims.width, ty, 16.0, LIGHTGRAY);
+        shadowed_text(label, plot.x - 5.0 - dims.width, ty, 16.0, LIGHTGRAY);
     }
     let step = plot.w / (HISTORY_DAYS - 1) as f32;
     let start = plot.x + plot.w - (history.days.len().max(1) - 1) as f32 * step;
@@ -815,7 +814,14 @@ fn draw_strength_graph(rect: Rect, history: &StrengthHistory, color: Color) {
     let shown = history.days.len();
     let label = format!("Last {shown} day{}", if shown == 1 { "" } else { "s" });
     let w = measure_text(&label, None, 16, 1.0).width;
-    draw_text(&label, plot.x + plot.w - w, plot.y + plot.h + 18.0, 16.0, LIGHTGRAY);
+    shadowed_text(&label, plot.x + plot.w - w, plot.y + plot.h + 18.0, 16.0, LIGHTGRAY);
+}
+
+/// Text with a dark drop shadow, readable over a see-through panel
+/// whatever map colour is behind it.
+fn shadowed_text(text: &str, x: f32, y: f32, size: f32, color: Color) {
+    draw_text(text, x + 1.0, y + 1.0, size, BLACK);
+    draw_text(text, x, y, size, color);
 }
 
 /// Top right: a button per box, and the one box that is `open`: industry
