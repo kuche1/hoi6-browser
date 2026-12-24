@@ -1,9 +1,11 @@
 //! Industry, factories, training new divisions and reinforcing damaged ones.
 //!
-//! Each country's provinces, plus the factories it has built, produce
+//! Each country's provinces, and the factories standing on them, produce
 //! industry every hour. A share of it (the "factory share") builds more
-//! factories: every `FACTORY_COST` spent adds `FACTORY_INDUSTRY` per day
-//! for good. The rest makes guns. A share of the guns
+//! factories: every `FACTORY_COST` spent puts one, worth
+//! `FACTORY_INDUSTRY` per day, in the country's city with the fewest
+//! (other land if it has no cities). Factories belong to the land: whoever
+//! holds the province gets their industry. The rest makes guns. A share of the guns
 //! (set per country, the "reinforce share") refills lost strength of its
 //! divisions; the rest, plus whatever reinforcement didn't need, trains
 //! new divisions without pause. A division costs `DIVISION_COST` at full
@@ -73,9 +75,13 @@ pub struct Production {
     /// Share of industry (0..=1) each country spends on factories.
     #[serde(default)]
     factory_share: HashMap<CountryId, f32>,
-    /// Industry per day each country's built factories add.
+    /// Factories standing in each province.
     #[serde(default)]
-    factories: HashMap<CountryId, f32>,
+    factories: HashMap<HexCoord, u32>,
+    /// Industry per day the factories on each country's land add, indexed
+    /// like `Map::countries` (part of `industry`).
+    #[serde(default)]
+    factory_industry: Vec<f32>,
     /// Industry put into each country's next factory.
     #[serde(default)]
     factory_progress: HashMap<CountryId, f32>,
@@ -96,18 +102,51 @@ impl Production {
             industry: industry_per_day(map),
             factory_share: HashMap::new(),
             factories: HashMap::new(),
+            factory_industry: Vec::new(),
             factory_progress: HashMap::new(),
         }
     }
 
-    /// Industry per day of `country`: its land plus its built factories.
+    /// Industry per day of `country`: its land and the factories on it.
     pub fn industry(&self, country: CountryId) -> f32 {
-        self.industry.get(country.index()).copied().unwrap_or(0.0) + self.factories(country)
+        self.industry.get(country.index()).copied().unwrap_or(0.0)
     }
 
-    /// Industry per day `country`'s built factories add.
-    pub fn factories(&self, country: CountryId) -> f32 {
-        self.factories.get(&country).copied().unwrap_or(0.0)
+    /// Industry per day the factories on `country`'s land add.
+    pub fn factory_industry(&self, country: CountryId) -> f32 {
+        self.factory_industry.get(country.index()).copied().unwrap_or(0.0)
+    }
+
+    /// Factories standing in the province at `coord`.
+    pub fn factories_at(&self, coord: HexCoord) -> u32 {
+        self.factories.get(&coord).copied().unwrap_or(0)
+    }
+
+    /// Recomputes every country's industry from the land it holds now.
+    fn update_industry(&mut self, map: &Map) {
+        let mut from_factories = vec![0.0; map.countries().count()];
+        for (&coord, &n) in &self.factories {
+            if let Some(owner) = map.owner_at(coord) {
+                from_factories[owner.index()] += n as f32 * FACTORY_INDUSTRY;
+            }
+        }
+        self.industry = industry_per_day(map)
+            .into_iter()
+            .zip(&from_factories)
+            .map(|(land, built)| land + built)
+            .collect();
+        self.factory_industry = from_factories;
+    }
+
+    /// Where `country`'s next factory goes: its city with the fewest
+    /// factories, or other land if it has no cities; ties by position.
+    fn factory_site(&self, map: &Map, country: CountryId) -> Option<HexCoord> {
+        let own = || map.provinces().iter().filter(move |p| p.owner == Some(country));
+        let fewest = |it: &mut dyn Iterator<Item = &crate::map::Province>| {
+            it.map(|p| p.coord)
+                .min_by_key(|&c| (self.factories_at(c), c.row, c.col))
+        };
+        fewest(&mut own().filter(|p| p.terrain == Terrain::Urban)).or_else(|| fewest(&mut own()))
     }
 
     pub fn factory_share(&self, country: CountryId) -> f32 {
@@ -212,15 +251,27 @@ impl Production {
 
     /// One hour of production for every country.
     pub fn tick(&mut self, map: &Map, units: &mut Units) {
-        self.industry = industry_per_day(map);
-        for (id, _) in map.countries() {
+        self.update_industry(map);
+        let countries: Vec<CountryId> = map.countries().map(|(id, _)| id).collect();
+        for id in countries {
             // Factories first: what they get is not there for guns.
             let to_factories = self.industry(id) * self.factory_share(id) / 24.0;
             let built = self.factory_progress.entry(id).or_default();
             *built += to_factories;
+            let mut new = 0;
             while *built >= FACTORY_COST {
                 *built -= FACTORY_COST;
-                *self.factories.entry(id).or_default() += FACTORY_INDUSTRY;
+                new += 1;
+            }
+            if new > 0 {
+                match self.factory_site(map, id) {
+                    Some(at) => *self.factories.entry(at).or_default() += new,
+                    // No land left: nowhere to build.
+                    None => {
+                        self.factory_progress.insert(id, 0.0);
+                    }
+                }
+                self.update_industry(map);
             }
 
             let per_hour = self.guns(id) / 24.0;
@@ -255,7 +306,8 @@ impl Production {
     }
 }
 
-/// Industry per day of every country, from one pass over the map.
+/// Industry per day of every country's land (without factories), from
+/// one pass over the map.
 fn industry_per_day(map: &Map) -> Vec<f32> {
     let n = map.countries().count();
     let mut urban = vec![0.0_f32; n];
@@ -419,9 +471,31 @@ puppp
         for _ in 0..hours {
             p.tick(&map, &mut units);
         }
-        assert_eq!(p.factories(a), FACTORY_INDUSTRY);
+        assert_eq!(p.factory_industry(a), FACTORY_INDUSTRY);
+        // In A's city, the urban province at (1, 0).
+        assert_eq!(p.factories_at(HexCoord::new(1, 0)), 1);
         assert!((p.industry(a) - (base + FACTORY_INDUSTRY)).abs() < 1e-4);
         assert_eq!(p.progress(a), 0.0, "nothing went to guns");
+    }
+
+    #[test]
+    fn factories_go_with_the_land() {
+        let (mut map, a, b) = setup();
+        let mut p = Production::new(&map);
+        let mut units = Units::default();
+        let city = HexCoord::new(1, 0);
+        p.factories.insert(city, 3);
+        p.tick(&map, &mut units);
+        assert_eq!(p.factory_industry(a), 3.0 * FACTORY_INDUSTRY);
+        let index = map
+            .provinces()
+            .iter()
+            .position(|q| q.coord == city)
+            .unwrap() as u32;
+        map.set_owners(&[(index, b)]);
+        p.tick(&map, &mut units);
+        assert_eq!(p.factory_industry(a), 0.0);
+        assert_eq!(p.factory_industry(b), 3.0 * FACTORY_INDUSTRY);
     }
 
     #[test]

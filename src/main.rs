@@ -467,17 +467,23 @@ fn draw_info(
     );
 
     if let Some(p) = selected.and_then(|c| map.get(c)) {
-        draw_province_panel(ui, map, p);
+        draw_province_panel(ui, map, p, game.production.factories_at(p.coord));
     }
 }
 
 /// Bottom-right panel about the selected province: terrain and owner.
-fn draw_province_panel(ui: &mut Ui, map: &Map, p: &map::Province) {
+fn draw_province_panel(ui: &mut Ui, map: &Map, p: &map::Province, factories: u32) {
     const W: f32 = 260.0;
     const H: f32 = 66.0;
     let (x, y) = (screen_width() - W, screen_height() - H);
     ui.panel(Rect::new(x, y, W, H));
     draw_text(p.terrain.name(), x + 10.0, y + 26.0, 22.0, WHITE);
+    if factories > 0 {
+        let plural = if factories == 1 { "y" } else { "ies" };
+        let text = format!("{factories} factor{plural}");
+        let w = measure_text(&text, None, 18, 1.0).width;
+        draw_text(&text, x + W - 10.0 - w, y + 26.0, 18.0, Color::new(0.45, 0.7, 1.0, 1.0));
+    }
     match p.owner {
         Some(id) => {
             let c = map.country(id);
@@ -722,7 +728,7 @@ fn draw_production(
         Some(hours) => format!("Next factory in {}", countdown(hours.ceil() as u32)),
         None => "No factories being built".to_owned(),
     };
-    let built = format!("Built +{:.0} / day", production.factories(player));
+    let built = format!("Factories +{:.0} / day", production.factory_industry(player));
     row(&next, &built, y + 110.0, LIGHTGRAY);
     let fraction = (production.factory_progress(player) / production::FACTORY_COST).clamp(0.0, 1.0);
     let bar = Rect::new(x + 10.0, y + 118.0, W - 20.0, 6.0);
