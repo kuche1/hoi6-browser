@@ -207,6 +207,20 @@ async fn main() {
                 });
             }
         }
+        // Debug: ` (backtick) goes back to the country picker to play as
+        // another country. Single player only; the clock stops meanwhile.
+        // On the web miniquad reports backtick as Apostrophe.
+        let backtick = is_key_pressed(KeyCode::GraveAccent) || is_key_pressed(KeyCode::Apostrophe);
+        if let (Phase::Playing { player }, Session::Local) = (&phase, &session) {
+            if backtick {
+                phase = Phase::ChooseCountry {
+                    candidate: Some(*player),
+                };
+                game.players.clear();
+                selection.clear();
+                selected = None;
+            }
+        }
         if is_key_pressed(KeyCode::Key1) {
             mode = MapMode::Political;
         }
@@ -372,6 +386,10 @@ fn draw_info(
     if !enemies.is_empty() {
         let text = format!("At war with: {}", enemies.join(", "));
         lines.push((text, Color::new(1.0, 0.4, 0.35, 1.0)));
+    }
+    if let (Session::Local, Some(_)) = (session, player) {
+        let text = "[Debug] `: take control of another country".to_owned();
+        lines.push((text, Color::new(0.75, 0.55, 1.0, 1.0)));
     }
     let h = 90.0 + lines.len() as f32 * 28.0;
     ui.panel(Rect::new(0.0, 0.0, 440.0, h));
