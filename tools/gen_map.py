@@ -14,7 +14,9 @@ DATA_DIR caches the downloaded source data (it is created if missing):
   - terrarium/:        AWS Terrain Tiles elevation (Terrarium encoding)
 
 Each hex gets the country whose polygon contains the hex center, and a
-terrain type from elevation and land cover sampled across the hex. Short
+terrain type from elevation and land cover sampled across the hex. The
+land hex at (or nearest) each city in `CITIES` is made urban too, since
+land cover alone misses compact cities. Short
 sea gaps between separate landmasses become walkable shallows, and every
 island is linked to other land that way. The map
 uses a Lambert azimuthal equal-area projection centered on Europe, and the
@@ -101,6 +103,108 @@ def project_inverse(x, y):
         rho * math.cos(phi0) * math.cos(c) - y * math.sin(phi0) * math.sin(c),
     )
     return math.degrees(lam), math.degrees(phi)
+
+
+def project_forward(lon, lat):
+    """Lambert azimuthal equal-area: (lon, lat) -> projected (x, y)."""
+    lam0, phi0 = math.radians(LON0), math.radians(LAT0)
+    lam, phi = math.radians(lon), math.radians(lat)
+    cos_c = math.sin(phi0) * math.sin(phi) + math.cos(phi0) * math.cos(phi) * math.cos(lam - lam0)
+    k = math.sqrt(2.0 / (1.0 + cos_c))
+    x = k * math.cos(phi) * math.sin(lam - lam0)
+    y = k * (math.cos(phi0) * math.sin(phi) - math.sin(phi0) * math.cos(phi) * math.cos(lam - lam0))
+    return x, y
+
+
+# Major cities of the 1930s (capitals and big industrial centres), as
+# (name, lon, lat). Each makes the nearest land hex of its own country
+# urban (for coastal cities that may be a hex or two away).
+CITIES = [
+    # Britain and Ireland
+    ("London", -0.13, 51.51), ("Birmingham", -1.90, 52.48), ("Manchester", -2.24, 53.48),
+    ("Liverpool", -2.98, 53.41), ("Leeds", -1.55, 53.80), ("Sheffield", -1.47, 53.38),
+    ("Newcastle", -1.61, 54.98), ("Glasgow", -4.25, 55.86), ("Bristol", -2.59, 51.45),
+    ("Dublin", -6.26, 53.35), ("Belfast", -5.93, 54.60),
+    # France and French North Africa
+    ("Paris", 2.35, 48.86), ("Lyon", 4.84, 45.76), ("Marseille", 5.37, 43.30),
+    ("Lille", 3.06, 50.63), ("Bordeaux", -0.58, 44.84), ("Toulouse", 1.44, 43.60),
+    ("Nantes", -1.55, 47.22), ("Strasbourg", 7.75, 48.57), ("Algiers", 3.06, 36.75),
+    ("Oran", -0.64, 35.70), ("Tunis", 10.18, 36.81),
+    # Low countries and Switzerland
+    ("Amsterdam", 4.90, 52.37), ("Rotterdam", 4.48, 51.92), ("Brussels", 4.35, 50.85),
+    ("Antwerp", 4.40, 51.22), ("Luxembourg", 6.13, 49.61), ("Zurich", 8.54, 47.37),
+    ("Bern", 7.45, 46.95), ("Geneva", 6.14, 46.20),
+    # Germany
+    ("Berlin", 13.40, 52.52), ("Hamburg", 9.99, 53.55), ("Munich", 11.58, 48.14),
+    ("Cologne", 6.96, 50.94), ("Essen", 7.01, 51.46), ("Dortmund", 7.47, 51.51),
+    ("Dusseldorf", 6.77, 51.23), ("Frankfurt", 8.68, 50.11), ("Stuttgart", 9.18, 48.78),
+    ("Leipzig", 12.37, 51.34), ("Dresden", 13.74, 51.05), ("Breslau", 17.04, 51.11),
+    ("Konigsberg", 20.51, 54.71), ("Hanover", 9.73, 52.37), ("Nuremberg", 11.08, 49.45),
+    ("Bremen", 8.80, 53.08),
+    # Italy
+    ("Rome", 12.50, 41.90), ("Milan", 9.19, 45.46), ("Turin", 7.69, 45.07),
+    ("Genoa", 8.93, 44.41), ("Naples", 14.27, 40.85), ("Venice", 12.33, 45.44),
+    ("Florence", 11.26, 43.77), ("Bologna", 11.34, 44.49), ("Palermo", 13.36, 38.12),
+    # Iberia
+    ("Madrid", -3.70, 40.42), ("Barcelona", 2.17, 41.39), ("Valencia", -0.38, 39.47),
+    ("Seville", -5.98, 37.39), ("Bilbao", -2.93, 43.26), ("Lisbon", -9.14, 38.72),
+    ("Porto", -8.61, 41.15),
+    # Central Europe
+    ("Vienna", 16.37, 48.21), ("Prague", 14.42, 50.08), ("Brno", 16.61, 49.20),
+    ("Budapest", 19.04, 47.50), ("Warsaw", 21.01, 52.23), ("Lodz", 19.46, 51.76),
+    ("Krakow", 19.94, 50.06), ("Lwow", 24.03, 49.84),
+    # Nordic and Baltic
+    ("Copenhagen", 12.57, 55.68), ("Oslo", 10.75, 59.91), ("Stockholm", 18.07, 59.33),
+    ("Gothenburg", 11.97, 57.71), ("Helsinki", 24.94, 60.17), ("Tallinn", 24.75, 59.44),
+    ("Riga", 24.11, 56.95), ("Kaunas", 23.90, 54.90),
+    # Soviet Union
+    ("Moscow", 37.62, 55.76), ("Leningrad", 30.32, 59.94), ("Kiev", 30.52, 50.45),
+    ("Kharkov", 36.23, 50.00), ("Stalingrad", 44.52, 48.71), ("Gorky", 44.00, 56.33),
+    ("Rostov", 39.72, 47.24), ("Odessa", 30.73, 46.48), ("Dnepropetrovsk", 35.05, 48.46),
+    ("Stalino", 37.80, 48.00), ("Minsk", 27.56, 53.90), ("Kazan", 49.11, 55.80),
+    ("Kuibyshev", 50.10, 53.20), ("Baku", 49.87, 40.41), ("Tiflis", 44.79, 41.72),
+    # Balkans and Turkey
+    ("Bucharest", 26.10, 44.43), ("Sofia", 23.32, 42.70), ("Belgrade", 20.46, 44.79),
+    ("Zagreb", 15.98, 45.81), ("Athens", 23.73, 37.98), ("Salonika", 22.94, 40.64),
+    ("Tirana", 19.82, 41.33), ("Istanbul", 28.98, 41.01), ("Ankara", 32.85, 39.93),
+    ("Izmir", 27.14, 38.42),
+    # Middle East
+    ("Baghdad", 44.37, 33.31), ("Tehran", 51.39, 35.69),
+]
+
+
+# How far (in hexes) a city's hex may be from the city.
+MAX_CITY_DISTANCE = 3.0
+
+
+def place_cities(grid, terrain, size, owner_of):
+    """Makes the land hex nearest each city in `CITIES` urban: one of the
+    country `owner_of(lon, lat)` names (any land if none), at most
+    `MAX_CITY_DISTANCE` hexes away. Returns how many cities were placed."""
+    centers = []
+    for row, line in enumerate(grid):
+        for col, tag in enumerate(line):
+            if tag != "---" and terrain[row][col] not in (SEA, SHALLOWS):
+                shift = 0.5 if row % 2 == 1 else 0.0
+                x = X_MIN + size * SQRT_3 * (col + shift)
+                y = Y_MAX - size * 1.5 * row
+                centers.append((x, y, row, col))
+    placed = 0
+    for name, lon, lat in CITIES:
+        px, py = project_forward(lon, lat)
+        tag = owner_of(lon, lat)
+        candidates = [
+            ((x - px) ** 2 + (y - py) ** 2, r, c)
+            for x, y, r, c in centers
+            if tag is None or grid[r][c] == tag
+        ]
+        dist, row, col = min(candidates, default=(math.inf, 0, 0))
+        if dist <= (MAX_CITY_DISTANCE * SQRT_3 * size) ** 2:
+            terrain[row][col] = URBAN
+            placed += 1
+        else:
+            print(f"{name}: no land hex nearby", file=sys.stderr)
+    return placed
 
 
 def ring_contains(ring, px, py):
@@ -517,12 +621,13 @@ def classify(elevations, covers):
 
     if high > 1800 or relief > 1200:
         return MOUNTAINS
+    # Before hills: cities often stand among hills.
+    if share(LC_URBAN) > 0.15:
+        return URBAN
     if high > 700 or relief > 450:
         return HILLS
     if share(LC_WETLAND) > 0.25:
         return MARSH
-    if share(LC_URBAN) > 0.15:
-        return URBAN
     if share(LC_BARREN) > 0.5:
         return DESERT
     if share(LC_FOREST) > 0.4:
@@ -577,6 +682,18 @@ def main():
         terrain.append(terrains)
     shallows = mark_shallows(grid, terrain)
     print(f"{shallows} shallows hexes", file=sys.stderr)
+    def owner_of(lon, lat):
+        # A coastal city can fall just outside its country's coastline:
+        # then try points around it, nearest first.
+        for d in (0.0, 0.1, 0.2, 0.3):
+            for dlon, dlat in ((0, 0), (d, 0), (-d, 0), (0, d), (0, -d)):
+                tag = country_at(countries, lon + dlon, lat + dlat)
+                if tag:
+                    return owner_1936(tag, lon, lat) if year_1936 else tag
+        return None
+
+    placed = place_cities(grid, terrain, size, owner_of)
+    print(f"{placed} of {len(CITIES)} cities placed", file=sys.stderr)
 
     with open(out_path, "w", encoding="utf-8") as out:
         out.write("# Generated by tools/gen_map.py. Sources:\n")
