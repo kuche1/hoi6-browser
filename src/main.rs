@@ -682,7 +682,7 @@ fn draw_production(
     ui.panel(Rect::new(x, y, W, H));
     let industry = production.industry(player);
     draw_text(
-        &format!("Industry  {industry:.0} / day"),
+        &format!("Industry  {industry:.1} / day"),
         x + 10.0,
         y + 24.0,
         20.0,
