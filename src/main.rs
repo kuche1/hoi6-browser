@@ -374,6 +374,7 @@ async fn main() {
                     &mut ui,
                     &game.production,
                     units,
+                    &game.map,
                     player,
                     &strength_history,
                     &mut open_box,
@@ -655,7 +656,7 @@ fn draw_selection_panel(
 ) -> Option<SelectionClick> {
     const MAX_ROWS: usize = 8;
     const ROW_H: f32 = 26.0;
-    const W: f32 = 600.0;
+    const W: f32 = 700.0;
     let listed: Vec<_> = selection
         .listed()
         .iter()
@@ -686,15 +687,17 @@ fn draw_selection_panel(
     for d in listed.iter().take(MAX_ROWS) {
         let orders = if d.retreating {
             "Retreating".to_owned()
-        } else if d.manual && d.front != Front::Off {
+        } else if d.manual && d.front == Front::Attack {
             // On a front, but carrying out the player's order first.
-            "Front (Manual)".to_owned()
+            "Atk (Manual)".to_owned()
+        } else if d.manual && d.front == Front::Hold {
+            "Def (Manual)".to_owned()
         } else if units.is_attacking(diplomacy, d) {
             "Attacking".to_owned()
         } else if d.front == Front::Attack {
-            "Offensive".to_owned()
+            "Front Atk".to_owned()
         } else if d.front == Front::Hold {
-            "Front".to_owned()
+            "Front Def".to_owned()
         } else if d.path.is_empty() {
             "Holding".to_owned()
         } else {
@@ -703,11 +706,16 @@ fn draw_selection_panel(
         };
         let org = format!("Org {:.0}/{:.0}", d.org, units::MAX_ORG);
         let strength = format!("Str {:.0}/{:.0}", d.strength, units::MAX_STRENGTH);
+        // Org damage per hour it deals attacking and defending, before
+        // terrain; both scale with strength.
+        let scale = d.strength / units::MAX_STRENGTH;
+        let combat = format!("Atk {:.1} Def {:.1}", units::ATTACK * scale, units::DEFENSE * scale);
         let rect = Rect::new(6.0, row_y, W - 12.0, ROW_H);
         let w = rect.w;
         let columns = [
-            (w - 345.0, org.as_str()),
-            (w - 245.0, strength.as_str()),
+            (w - 520.0, org.as_str()),
+            (w - 420.0, strength.as_str()),
+            (w - 300.0, combat.as_str()),
             (w - 140.0, orders.as_str()),
         ];
         if ui.row(rect, &d.name(), &columns, selection.is_selected(d.id)) {
@@ -834,6 +842,7 @@ fn draw_production(
     ui: &mut Ui,
     production: &Production,
     units: &Units,
+    map: &Map,
     player: CountryId,
     history: &StrengthHistory,
     open: &mut Option<InfoBox>,
@@ -996,13 +1005,20 @@ fn draw_production(
             }
         }
 
-        // Which front newly trained divisions join; click to switch.
+        // Which front newly trained divisions join: the one set up last;
+        // click to switch between attacking and holding it.
         let front = production.new_front(player);
-        let label = match front {
-            Front::Attack => "New Divisions Order: Attack Front",
-            _ => "New Divisions Order: Hold Front",
+        let kind = if front == Front::Attack { "Atk" } else { "Def" };
+        let against = match production.new_front_against(player) {
+            Some(c) => map.country(c).name.as_str(),
+            None => "All Enemies",
         };
-        if ui.button(Rect::new(x + 10.0, y + 106.0, W - 20.0, 28.0), label) {
+        let label = format!("New Divisions: Front {kind} vs {against}");
+        let button = Rect::new(x + 10.0, y + 106.0, W - 20.0, 28.0);
+        if button.contains(Vec2::from(mouse_position())) {
+            ui.tooltip("Joins the front you set up last; click: Atk/Def", button);
+        }
+        if ui.button(button, &label) {
             let other = if front == Front::Attack {
                 Front::Hold
             } else {

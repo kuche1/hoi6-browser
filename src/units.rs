@@ -22,8 +22,8 @@ pub const MAX_ORG: f32 = 60.0;
 pub const MAX_STRENGTH: f32 = 100.0;
 /// Organization damage per hour a full-strength division deals when
 /// attacking, and when defending.
-const ATTACK: f32 = 4.0;
-const DEFENSE: f32 = 3.0;
+pub const ATTACK: f32 = 4.0;
+pub const DEFENSE: f32 = 3.0;
 /// Strength lost per point of organization damage taken.
 const STRENGTH_LOSS: f32 = 0.25;
 /// Organization recovered per hour out of combat.

@@ -138,7 +138,11 @@ impl Game {
             }
             Command::SetFront { ids, front, against } => {
                 let against = against.filter(|&c| c != country);
-                for id in self.own(country, ids) {
+                let ids = self.own(country, ids);
+                if !ids.is_empty() {
+                    self.production.follow_front(country, front, against);
+                }
+                for id in ids {
                     self.units.set_front_against(id, front, against);
                 }
             }

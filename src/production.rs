@@ -83,6 +83,10 @@ pub struct Production {
     reinforce_share: HashMap<CountryId, f32>,
     /// Front assignment of each country's newly trained divisions.
     new_front: HashMap<CountryId, Front>,
+    /// Whose border that front runs along: the front the country set up
+    /// last (absent: every enemy).
+    #[serde(default)]
+    new_front_against: HashMap<CountryId, CountryId>,
     /// Share of full strength (`MIN_DEPLOY_STRENGTH..=1`) each country's
     /// new divisions are deployed at.
     #[serde(default)]
@@ -119,6 +123,7 @@ impl Production {
             progress: HashMap::new(),
             reinforce_share: HashMap::new(),
             new_front: HashMap::new(),
+            new_front_against: HashMap::new(),
             deploy_strength: HashMap::new(),
             capitals,
             industry: industry_per_day(map),
@@ -308,6 +313,25 @@ impl Production {
         self.new_front.insert(country, front);
     }
 
+    /// Whose border newly trained divisions of `country` hold or attack
+    /// (`None`: every enemy).
+    pub fn new_front_against(&self, country: CountryId) -> Option<CountryId> {
+        self.new_front_against.get(&country).copied()
+    }
+
+    /// New divisions of `country` join this front from now on: called
+    /// when it puts divisions on a front, so they reinforce the latest one.
+    pub fn follow_front(&mut self, country: CountryId, front: Front, against: Option<CountryId>) {
+        if front == Front::Off {
+            return;
+        }
+        self.new_front.insert(country, front);
+        match against {
+            Some(c) => self.new_front_against.insert(country, c),
+            None => self.new_front_against.remove(&country),
+        };
+    }
+
     /// Puts captured equipment no division could use (in strength points)
     /// toward `country`'s next division.
     pub fn add_captured(&mut self, country: CountryId, strength: f32) {
@@ -386,7 +410,8 @@ impl Production {
                 Some(at) => {
                     let new = units.add_with_strength(id, at, strength * MAX_STRENGTH);
                     let front = self.new_front.get(&id).copied().unwrap_or(Front::Hold);
-                    units.set_front(new, front);
+                    let against = self.new_front_against.get(&id).copied();
+                    units.set_front_against(new, front, against);
                     *progress -= cost;
                 }
                 // No land left: nothing can be trained.
@@ -655,6 +680,20 @@ puppp
         p.add_captured(a, MAX_STRENGTH);
         p.tick(&map, &mut units);
         assert_eq!(units.iter().next().unwrap().front, Front::Attack);
+    }
+
+    #[test]
+    fn new_divisions_join_the_latest_front() {
+        let (map, a, b) = setup();
+        let mut p = Production::new(&map);
+        let mut units = Units::default();
+        p.follow_front(a, Front::Hold, Some(b));
+        // Unassigning doesn't change where new divisions go.
+        p.follow_front(a, Front::Off, None);
+        p.add_captured(a, MAX_STRENGTH);
+        p.tick(&map, &mut units);
+        let d = units.iter().next().unwrap();
+        assert_eq!((d.front, d.front_against), (Front::Hold, Some(b)));
     }
 
     #[test]
