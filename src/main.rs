@@ -6,7 +6,7 @@ use macroquad::prelude::*;
 
 use hoi6_browser::camera::Camera;
 use hoi6_browser::clock::Clock;
-use hoi6_browser::diplomacy::Diplomacy;
+use hoi6_browser::diplomacy::{Diplomacy, WAR_DELAY_HOURS};
 use hoi6_browser::game::{Command, Game};
 use hoi6_browser::hex::HexCoord;
 use hoi6_browser::map::{self, CountryId, HEX_SIZE, Map, MapMode};
@@ -305,9 +305,7 @@ async fn main() {
                 .and_then(|c| map.owner_at(c))
                 .filter(|&o| o != player && selection.listed().is_empty());
             if let Some(target) = other {
-                if draw_country_panel(&mut ui, &game, player, target) {
-                    commands.push(Command::DeclareWar(target));
-                }
+                commands.extend(draw_country_panel(&mut ui, &game, player, target));
             }
         }
         match phase {
@@ -745,13 +743,22 @@ fn draw_production(
 
 /// Bottom-center panel about another country. Returns true when the
 /// player clicks "Declare war".
-fn draw_country_panel(ui: &mut Ui, game: &Game, player: CountryId, other: CountryId) -> bool {
+fn draw_country_panel(
+    ui: &mut Ui,
+    game: &Game,
+    player: CountryId,
+    other: CountryId,
+) -> Option<Command> {
     let (map, diplomacy) = (&game.map, &game.diplomacy);
+    // A war this country declared on the player, still counting down,
+    // gets a line of its own.
+    let incoming = diplomacy.war_countdown(other, player);
     const W: f32 = 380.0;
-    const H: f32 = 140.0;
+    let line = if incoming.is_some() { 24.0 } else { 0.0 };
+    let h = 140.0 + line;
     let x = (screen_width() - W) / 2.0;
-    let y = screen_height() - H - 20.0;
-    ui.panel(Rect::new(x, y, W, H));
+    let y = screen_height() - h - 20.0;
+    ui.panel(Rect::new(x, y, W, h));
     let c = map.country(other);
     draw_rectangle(x + 16.0, y + 16.0, 26.0, 26.0, c.color);
     draw_rectangle_lines(x + 16.0, y + 16.0, 26.0, 26.0, 1.0, WHITE);
@@ -777,12 +784,31 @@ fn draw_country_panel(ui: &mut Ui, game: &Game, player: CountryId, other: Countr
         (false, true) => (fit_list("Also at war with: ", &enemies, W - 32.0, 18), red),
     };
     draw_text(&wars, x + 16.0, y + 88.0, 18.0, color);
+    if let Some(hours) = incoming {
+        let text = format!("Declared war on you: starts in {}", countdown(hours));
+        draw_text(&text, x + 16.0, y + 112.0, 18.0, red);
+    }
 
+    let y = y + line;
+    let button = Rect::new(x + 16.0, y + 100.0, W - 32.0, 30.0);
     if at_war_with_player {
         draw_text("At war with you", x + 16.0, y + 122.0, 24.0, red);
-        false
+        None
+    } else if let Some(hours) = diplomacy.war_countdown(player, other) {
+        let label = format!("War in {}: call off", countdown(hours));
+        ui.button(button, &label).then_some(Command::CancelWar(other))
     } else {
-        ui.button(Rect::new(x + 16.0, y + 100.0, W - 32.0, 30.0), "Declare war")
+        let label = format!("Declare war (starts in {})", countdown(WAR_DELAY_HOURS));
+        ui.button(button, &label).then_some(Command::DeclareWar(other))
+    }
+}
+
+/// Game hours left as "3 days" or, under a day, "5 h".
+fn countdown(hours: u32) -> String {
+    match hours.div_ceil(24) {
+        _ if hours < 24 => format!("{hours} h"),
+        1 => "1 day".to_owned(),
+        days => format!("{days} days"),
     }
 }
 

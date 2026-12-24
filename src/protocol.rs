@@ -162,7 +162,7 @@ mod tests {
         assert_eq!(snapshot.you, you);
         let client = snapshot.into_game();
         assert_eq!(client.map.owners(), server.map.owners());
-        assert!(client.diplomacy.at_war(a, b));
+        assert!(client.diplomacy.war_countdown(a, b).is_some());
         assert!(!client.clock.paused);
         assert_eq!(client.players, vec![a]);
         assert_eq!(client.units.iter().count(), server.units.iter().count());

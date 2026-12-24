@@ -37,7 +37,10 @@ pub enum Command {
     },
     SetReinforceShare(f32),
     SetNewFront(Front),
+    /// Declare war: it starts after [`crate::diplomacy::WAR_DELAY_HOURS`].
     DeclareWar(CountryId),
+    /// Call off a declared war that hasn't started yet.
+    CancelWar(CountryId),
     TogglePause,
     Faster,
     Slower,
@@ -121,9 +124,10 @@ impl Game {
             Command::SetNewFront(front) => self.production.set_new_front(country, front),
             Command::DeclareWar(target) => {
                 if target.index() < self.map.countries().count() {
-                    self.diplomacy.declare_war(country, target);
+                    self.diplomacy.declare_war_later(country, target);
                 }
             }
+            Command::CancelWar(target) => self.diplomacy.cancel_war(country, target),
             Command::TogglePause => self.clock.toggle_pause(),
             Command::Faster => self.clock.faster(),
             Command::Slower => self.clock.slower(),
@@ -152,6 +156,7 @@ impl Game {
             self.hours_until_ai = ai::HOURS_BETWEEN_RUNS;
         }
         self.hours_until_ai -= 1;
+        self.diplomacy.tick_hour();
         for (country, strength) in self.units.tick(&mut self.map, &self.diplomacy) {
             self.production.add_captured(country, strength);
         }
