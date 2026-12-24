@@ -932,14 +932,7 @@ fn draw_production(
         let from_factories = production.factory_industry(player);
         let count = (from_factories / production::FACTORY_INDUSTRY).round() as u32;
         let plural = if count == 1 { "y" } else { "ies" };
-        // A centred heading over each group, the group's rows in a box.
-        let group = |title: &str, top: f32, bottom: f32| {
-            let w = measure_text(title, None, 20, 1.0).width;
-            draw_text(title, x + (W - w) / 2.0, top - 8.0, 20.0, YELLOW);
-            let rect = Rect::new(x + 4.0, top, W - 8.0, bottom - top);
-            draw_rectangle(rect.x, rect.y, rect.w, rect.h, Color::new(0.0, 0.0, 0.0, 0.35));
-            draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, 1.0, Color::new(1.0, 1.0, 1.0, 0.15));
-        };
+        let group = |title: &str, top: f32, bottom: f32| draw_group(x, W, title, top, bottom);
         group("Industrial Power", y + 32.0, y + 100.0);
         row("Total", &format!("{industry:.1} / day"), y + 48.0, WHITE);
         // Rows with a tooltip: a "(?)" after the label, and lit up while
@@ -1029,9 +1022,11 @@ fn draw_production(
 
     // Guns, and how they split between reinforcing and training.
     if *open == Some(InfoBox::Guns) {
-        const H1: f32 = 188.0;
+        const H1: f32 = 260.0;
         ui.panel(Rect::new(x, y, W, H1));
-        draw_text(&format!("Total {guns:.1} / day"), x + 10.0, y + 24.0, 18.0, WHITE);
+        draw_group(x, W, "Quota", y + 32.0, y + 138.0);
+        draw_group(x, W, "Stockpile", y + 170.0, y + 252.0);
+        draw_text(&format!("Total {guns:.1} / day"), x + 10.0, y + 56.0, 18.0, WHITE);
         // The reinforce share goes to damaged divisions, then to the
         // stockpile; with neither needing it, it goes to training too.
         let share = production.reinforce_share(player);
@@ -1045,7 +1040,7 @@ fn draw_production(
         let reinforce_color = if all_full { GRAY } else { green };
         let new_share = ui.split_slider(
             "reinforce",
-            Rect::new(x + 14.0, y + 44.0, W - 28.0, 6.0),
+            Rect::new(x + 14.0, y + 76.0, W - 28.0, 6.0),
             share,
             green,
             amber,
@@ -1080,47 +1075,46 @@ fn draw_production(
         let actual_reinforce = format!("{reinforcing:.1} / day");
         if all_full {
             line(
-                y + 72.0,
+                y + 104.0,
                 &[("Reinforce ", false), (percent.trim_end_matches('%'), true), (" 0%", false)],
                 &[("Train ", false), (train_percent.trim_end_matches('%'), true), (" 100%", false)],
             );
             line(
-                y + 94.0,
+                y + 126.0,
                 &[(&planned_reinforce, true), (" ", false), (&actual_reinforce, false)],
                 &[(&planned_train, true), (" ", false), (&training, false)],
             );
             // Why: on the total's line.
             let note = "Army and Stockpile Full";
             let w = width(note);
-            draw_text(note, x + W - 10.0 - w, y + 24.0, 18.0, GRAY);
+            draw_text(note, x + W - 10.0 - w, y + 56.0, 18.0, GRAY);
         } else {
             if army_full {
                 let note = "Army Full: Stockpiling";
                 let w = width(note);
-                draw_text(note, x + W - 10.0 - w, y + 24.0, 18.0, GRAY);
+                draw_text(note, x + W - 10.0 - w, y + 56.0, 18.0, GRAY);
             }
             line(
-                y + 72.0,
+                y + 104.0,
                 &[("Reinforce ", false), (&percent, false)],
                 &[("Train ", false), (&train_percent, false)],
             );
-            line(y + 94.0, &[(&actual_reinforce, false)], &[(&training, false)]);
+            line(y + 126.0, &[(&actual_reinforce, false)], &[(&training, false)]);
         }
 
         // The stockpile: equipment kept back to refill divisions at once.
         // Its slider runs 0..MAX_STOCKPILE_SHARE in 1% steps.
-        draw_line(x + 10.0, y + 108.0, x + W - 10.0, y + 108.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.15));
         let stock_share = production.stockpile_share(player);
         let max = production::MAX_STOCKPILE_SHARE;
         let text = format!("Stockpile {:.0}% of Army Strength", stock_share * 100.0);
-        let stock_row = Rect::new(x + 4.0, y + 115.0, W - 8.0, 22.0);
+        let stock_row = Rect::new(x + 4.0, y + 179.0, W - 8.0, 22.0);
         let hovered = stock_row.contains(Vec2::from(mouse_position()));
         if hovered {
             draw_rectangle(stock_row.x, stock_row.y, stock_row.w, stock_row.h, Color::new(1.0, 1.0, 1.0, 0.1));
         }
-        row(&text, "", y + 130.0, STOCK_COLOR);
+        row(&text, "", y + 194.0, STOCK_COLOR);
         let text_w = measure_text(&text, None, 18, 1.0).width;
-        draw_text("(?)", x + 10.0 + text_w + 6.0, y + 130.0, 16.0, Color::new(0.45, 0.7, 1.0, 1.0));
+        draw_text("(?)", x + 10.0 + text_w + 6.0, y + 194.0, 16.0, Color::new(0.45, 0.7, 1.0, 1.0));
         if hovered {
             let tip = format!(
                 "Equipment kept in reserve, as a share of your\n\
@@ -1141,7 +1135,7 @@ fn draw_production(
         let track = stock_share / max;
         let new_track = ui.split_slider(
             "stockpile",
-            Rect::new(x + 14.0, y + 140.0, W - 28.0, 6.0),
+            Rect::new(x + 14.0, y + 204.0, W - 28.0, 6.0),
             track,
             STOCK_COLOR,
             Color::new(0.0, 0.0, 0.0, 0.7),
@@ -1154,9 +1148,9 @@ fn draw_production(
         }
         let stock = production.stockpile(player);
         let target = production.stockpile_target(player, units);
-        row("Stockpiled", &format!("{stock:.0} / {target:.0}"), y + 168.0, LIGHTGRAY);
+        row("Stockpiled", &format!("{stock:.0} / {target:.0}"), y + 232.0, LIGHTGRAY);
         let fraction = if target > 0.0 { (stock / target).min(1.0) } else { 0.0 };
-        let bar = Rect::new(x + 10.0, y + 176.0, W - 20.0, 6.0);
+        let bar = Rect::new(x + 10.0, y + 240.0, W - 20.0, 6.0);
         draw_rectangle(bar.x, bar.y, bar.w, bar.h, Color::new(0.0, 0.0, 0.0, 0.7));
         draw_rectangle(bar.x, bar.y, bar.w * fraction, bar.h, STOCK_COLOR);
     }
@@ -1246,6 +1240,16 @@ fn draw_production(
         }
     }
     commands
+}
+
+/// A group in a right-hand box: a centred heading, and a darker box from
+/// `top` to `bottom` for its rows.
+fn draw_group(x: f32, w: f32, title: &str, top: f32, bottom: f32) {
+    let tw = measure_text(title, None, 20, 1.0).width;
+    draw_text(title, x + (w - tw) / 2.0, top - 8.0, 20.0, YELLOW);
+    let rect = Rect::new(x + 4.0, top, w - 8.0, bottom - top);
+    draw_rectangle(rect.x, rect.y, rect.w, rect.h, Color::new(0.0, 0.0, 0.0, 0.35));
+    draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, 1.0, Color::new(1.0, 1.0, 1.0, 0.15));
 }
 
 /// The boxes under the right-hand buttons.
