@@ -2,7 +2,7 @@
 
 *Screenshots taken on 2026.12.25, commit `e5feac2`*
 
-| ![Terrain map](screenshots/terrain-map.png) | ![War](screenshots/war.png) |
+| ![War](screenshots/war.png) | ![Terrain map](screenshots/terrain-map.png) |
 |---|---|
 | ![Industry](screenshots/industry.png) | ![Diplomacy](screenshots/diplomacy.png) |
 
