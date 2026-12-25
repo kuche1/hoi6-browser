@@ -7,10 +7,10 @@
 - Peace deals; occupied provinces currently just change owner.
 - Retreats: a broken division with no safe tile behind it is destroyed even if it isn't really surrounded.
 - Naval movement (ships, transports); for now islands are reached over shallows.
-- No game-over screen when the player loses all their land.
 - Multiplayer: the game ends only when everyone leaves; the host can't start a new one while others play.
 - Multiplayer: a player who reloads the page has to pick their country again (it's free for anyone meanwhile).
 - Multiplayer: no player names or chat.
 - Training time: a newly built division should train for a while before it deploys, instead of appearing at once when its guns are paid.
 - Army upkeep: each division should cost industry (or guns) per day to maintain, so a bigger army isn't free.
 - Rename the crate, binary and repo from `hoi6-browser` / `hoi6_browser` to `salient` (Cargo.toml, imports, web/ wasm file name, run.sh).
+- Multiplayer: with no server running, Multiplayer → Back → Multiplayer panics (capacity overflow in a Vec) and the game freezes.
