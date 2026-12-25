@@ -10,6 +10,7 @@ pub const PANEL_COLOR: Color = Color::new(0.0, 0.0, 0.0, 0.63);
 const BUTTON_COLOR: Color = Color::new(0.22, 0.32, 0.22, 1.0);
 const BUTTON_HOVER_COLOR: Color = Color::new(0.3, 0.45, 0.3, 1.0);
 const BUTTON_ON_COLOR: Color = Color::new(0.45, 0.6, 0.3, 1.0);
+const DISABLED_COLOR: Color = Color::new(0.18, 0.19, 0.2, 1.0);
 
 use hoi6_browser::text::TEXT_SIZES;
 
@@ -71,6 +72,14 @@ impl Ui {
     /// Draws a button and returns whether it was clicked this frame.
     pub fn button(&mut self, rect: Rect, label: &str) -> bool {
         self.toggle_button(rect, label, false)
+    }
+
+    /// A grayed-out button that can't be clicked (nor highlights when
+    /// hovered); the caller draws its label.
+    pub fn disabled_button(&mut self, rect: Rect) {
+        draw_rectangle(rect.x, rect.y, rect.w, rect.h, DISABLED_COLOR);
+        draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, 1.0, DARKGRAY);
+        self.areas.push(rect);
     }
 
     /// A button that shows whether it is `on` (e.g. the current choice

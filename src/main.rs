@@ -1583,10 +1583,10 @@ async fn choose_start(ui: &mut Ui) -> Start {
                 ("Single Player".to_owned(), "Play against the AI".to_owned()),
                 ("Multiplayer".to_owned(), multiplayer.to_owned()),
             ];
-            match draw_menu(ui, "Salient", &rows, None) {
+            match draw_menu_with_disabled(ui, "Salient", &rows, None, down.then_some(1)) {
                 Some(0) => choosing_map = true,
-                Some(_) if !down => start = Some(Start::Multiplayer),
-                _ => {}
+                Some(_) => start = Some(Start::Multiplayer),
+                None => {}
             }
         }
         next_frame().await;
@@ -1754,7 +1754,7 @@ fn draw_server_down_banner(hint: &str) {
         let width = measure_text(text, None, size, 1.0).width;
         draw_text(text, ((w - width) / 2.0).round(), y, f32::from(size), color);
     };
-    centered("The server is down", 32, 34.0, WHITE);
+    centered("The server is down", 30, 34.0, WHITE);
     centered(hint, 20, 60.0, Color::new(1.0, 0.85, 0.8, 1.0));
 }
 
@@ -1765,6 +1765,17 @@ fn draw_menu(
     title: &str,
     rows: &[(String, String)],
     note: Option<&str>,
+) -> Option<usize> {
+    draw_menu_with_disabled(ui, title, rows, note, None)
+}
+
+/// [`draw_menu`] with row `disabled` (if any) grayed out and not clickable.
+fn draw_menu_with_disabled(
+    ui: &mut Ui,
+    title: &str,
+    rows: &[(String, String)],
+    note: Option<&str>,
+    disabled: Option<usize>,
 ) -> Option<usize> {
     let panel = menu_panel(rows.len(), note.is_some());
     let (x, y) = (panel.x, panel.y);
@@ -1779,12 +1790,16 @@ fn draw_menu(
     let mut chosen = None;
     for (i, (name, detail)) in rows.iter().enumerate() {
         let row = menu_row(rows.len(), note.is_some(), i);
-        if ui.button(row, "") {
+        let off = disabled == Some(i);
+        if off {
+            ui.disabled_button(row);
+        } else if ui.button(row, "") {
             chosen = Some(i);
         }
+        let (name_color, detail_color) = if off { (GRAY, GRAY) } else { (WHITE, LIGHTGRAY) };
         let name_y = if detail.is_empty() { 40.0 } else { 28.0 };
-        draw_text(&title_case(name), row.x + 16.0, row.y + name_y, 24.0, WHITE);
-        draw_text(&title_case(detail), row.x + 16.0, row.y + 50.0, 18.0, LIGHTGRAY);
+        draw_text(&title_case(name), row.x + 16.0, row.y + name_y, 24.0, name_color);
+        draw_text(&title_case(detail), row.x + 16.0, row.y + 50.0, 18.0, detail_color);
     }
     chosen
 }
@@ -1943,7 +1958,7 @@ fn draw_spectating(ui: &mut Ui, map: &Map, was: CountryId, local: bool) -> Optio
     let x = ((screen_width() - W) / 2.0).round();
     let y = (screen_height() - h - 20.0).round();
     ui.panel(Rect::new(x, y, W, h));
-    draw_text("Game Over", x + 20.0, y + 34.0, 28.0, ORANGE);
+    draw_text("Game Over", x + 20.0, y + 34.0, 30.0, ORANGE);
     let text = format!("{} has lost all its land", map.country(was).name);
     draw_text(&text, x + 20.0, y + 62.0, 20.0, LIGHTGRAY);
     button_column(ui, Rect::new(x + 20.0, y + 76.0, W - 40.0, 34.0), choices)
