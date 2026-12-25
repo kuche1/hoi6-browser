@@ -13,3 +13,6 @@
 - Training time: a newly built division should train for a while before it deploys, instead of appearing at once when its guns are paid.
 - Army upkeep: each division should cost industry (or guns) per day to maintain, so a bigger army isn't free.
 - Rename the crate, binary and repo from `hoi6-browser` / `hoi6_browser` to `salient` (Cargo.toml, imports, web/ wasm file name, run.sh).
+- Exploit: fill the stockpile to max, then set deploy strength to the minimum: cheap low-strength divisions come out fast and the stockpile refills them right away, so you can spam divisions.
+- Scheduled wars: a scenario can say that country A and country B go to war on date C (e.g. historical wars on the 1936 map).
+- Fog of war: hide what other countries have, including their army (divisions on the map, the army line in the country panel) and factories, beyond what you could plausibly know.
