@@ -23,3 +23,4 @@
 - [ ] Training time: a newly built division should train for a while before it deploys, instead of appearing at once when its guns are paid.
 - [ ] Army upkeep: each division should cost industry (or guns) per day to maintain, so a bigger army isn't free.
 - [ ] Rename the crate, binary and repo from `hoi6-browser` / `hoi6_browser` to `salient` (Cargo.toml, imports, web/ wasm file name, run.sh).
+- [ ] Factory placement: new factories should also go to provinces near cities, not only into cities.

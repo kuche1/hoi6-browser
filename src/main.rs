@@ -85,6 +85,8 @@ async fn main() {
     let mut strength_history = StrengthHistory::default();
     // Which of the right-hand boxes is open, if any.
     let mut open_box: Option<InfoBox> = None;
+    // Single player: the debug menu, toggled with ` (backtick).
+    let mut debug_open = false;
 
     loop {
         ui.begin_frame();
@@ -242,18 +244,12 @@ async fn main() {
                 }
             }
         }
-        // Debug: ` (backtick) goes back to the country picker to play as
-        // another country. Single player only; the clock stops meanwhile.
+        // Debug: ` (backtick) opens the debug menu. Single player only.
         // On the web miniquad reports backtick as Apostrophe.
         let backtick = is_key_pressed(KeyCode::GraveAccent) || is_key_pressed(KeyCode::Apostrophe);
-        if let (Phase::Playing { player }, Session::Local) = (&phase, &session) {
+        if let (Phase::Playing { .. }, Session::Local) = (&phase, &session) {
             if backtick {
-                phase = Phase::ChooseCountry {
-                    candidate: Some(*player),
-                };
-                game.players.clear();
-                selection.clear();
-                selected = None;
+                debug_open = !debug_open;
             }
         }
         if is_key_pressed(KeyCode::F1) {
@@ -367,6 +363,25 @@ async fn main() {
             }
             Phase::Playing { player } => {
                 commands.extend(draw_clock(&mut ui, &game.clock, controls_clock));
+                if debug_open {
+                    match draw_debug_menu(&mut ui, &game.clock) {
+                        Some(DebugAction::SwitchCountry) => {
+                            // Back to the picker to play as another
+                            // country; the clock stops meanwhile.
+                            phase = Phase::ChooseCountry {
+                                candidate: Some(player),
+                            };
+                            game.players.clear();
+                            selection.clear();
+                            selected = None;
+                            debug_open = false;
+                        }
+                        Some(DebugAction::SetSpeed(speed)) => {
+                            commands.push(Command::SetSpeed(speed));
+                        }
+                        None => {}
+                    }
+                }
                 let (have, full) = units.army_strength(player);
                 let percent = if full > 0.0 { have / full } else { 1.0 };
                 let stockpile = game.production.stockpile(player) / full.max(1.0);
@@ -468,8 +483,8 @@ fn draw_info(
         lines.push((text, Color::new(1.0, 0.65, 0.2, 1.0)));
     }
     if let (Session::Local, Some(_)) = (session, player) {
-        let text = "[Debug] `: take control of another country".to_owned();
-        lines.push((text, Color::new(0.75, 0.55, 1.0, 1.0)));
+        let text = "[Debug] `: debug menu".to_owned();
+        lines.push((text, DEBUG_COLOR));
     }
     let h = 90.0 + lines.len() as f32 * 28.0;
     ui.panel(Rect::new(0.0, 0.0, 440.0, h));
@@ -1629,7 +1644,7 @@ fn draw_country_picker(
 fn draw_clock(ui: &mut Ui, clock: &Clock, controls: bool) -> Vec<Command> {
     const W: f32 = 380.0;
     let x = ((screen_width() - W) / 2.0).round();
-    ui.panel(Rect::new(x, 0.0, W, 86.0));
+    ui.panel(Rect::new(x, 0.0, W, 108.0));
     draw_text(&clock.date.to_string(), x + 10.0, 26.0, 24.0, WHITE);
 
     if clock.paused {
@@ -1654,7 +1669,7 @@ fn draw_clock(ui: &mut Ui, clock: &Clock, controls: bool) -> Vec<Command> {
         }
     }
     let (bw, gap) = (38.0, 6.0);
-    for speed in 1..=clock::SPEEDS {
+    for speed in 1..=clock::MAIN_SPEEDS {
         let rect = Rect::new(
             pause.right() + gap + f32::from(speed - 1) * (bw + gap),
             y,
@@ -1670,16 +1685,63 @@ fn draw_clock(ui: &mut Ui, clock: &Clock, controls: bool) -> Vec<Command> {
             draw_text(&format!("Speed {speed}"), x + 10.0, y + 22.0, 20.0, GREEN);
         }
         if controls && rect.contains(mouse) {
-            let secs = trim_number(clock::seconds_per_day_at(speed));
-            ui.tooltip(&format!("1 day = {secs} s (+/-)"), rect);
+            let day = clock::format_day_length(clock::seconds_per_day_at(speed));
+            ui.tooltip(&format!("1 day = {day} (+/-)"), rect);
         }
     }
     if !controls {
-        let secs = trim_number(clock.seconds_per_day());
-        draw_text(&format!("1 day = {secs} s"), x + 110.0, y + 22.0, 18.0, LIGHTGRAY);
         draw_text("Host sets speed", x + W - 124.0, y + 22.0, 16.0, GRAY);
     }
+    // The current day length, also for debug speeds that have no button.
+    let day = clock::format_day_length(clock.seconds_per_day());
+    draw_text(&format!("1 day = {day}"), x + 10.0, 98.0, 18.0, LIGHTGRAY);
+    if clock.speed > clock::MAIN_SPEEDS {
+        let text = format!("Debug speed {}", clock.speed);
+        draw_text(&text, x + W - 130.0, 98.0, 18.0, DEBUG_COLOR);
+    }
     commands
+}
+
+/// Purple, for debug-only things.
+const DEBUG_COLOR: Color = Color::new(0.75, 0.55, 1.0, 1.0);
+
+enum DebugAction {
+    SwitchCountry,
+    SetSpeed(u8),
+}
+
+/// The single-player debug menu, below the clock.
+fn draw_debug_menu(ui: &mut Ui, clock: &Clock) -> Option<DebugAction> {
+    const W: f32 = 380.0;
+    let x = ((screen_width() - W) / 2.0).round();
+    let top = 114.0;
+    ui.panel(Rect::new(x, top, W, 140.0));
+    draw_text("Debug", x + 10.0, top + 24.0, 22.0, DEBUG_COLOR);
+    draw_text("` to close", x + W - 84.0, top + 24.0, 16.0, GRAY);
+    let mut action = None;
+    let switch = Rect::new(x + 10.0, top + 36.0, W - 20.0, 32.0);
+    if ui.button(switch, "Take Control Of Another Country") {
+        action = Some(DebugAction::SwitchCountry);
+    }
+    draw_text("Speed", x + 10.0, top + 94.0, 18.0, LIGHTGRAY);
+    let mouse = Vec2::from(mouse_position());
+    let (bw, gap) = (32.0, 4.0);
+    for speed in 1..=clock::SPEEDS {
+        let rect = Rect::new(
+            x + 10.0 + f32::from(speed - 1) * (bw + gap),
+            top + 100.0,
+            bw,
+            30.0,
+        );
+        if ui.toggle_button(rect, &speed.to_string(), speed == clock.speed) {
+            action = Some(DebugAction::SetSpeed(speed));
+        }
+        if rect.contains(mouse) {
+            let day = clock::format_day_length(clock::seconds_per_day_at(speed));
+            ui.tooltip(&format!("1 day = {day}"), rect);
+        }
+    }
+    action
 }
 
 /// Banner across the top when the multiplayer connection is lost.
@@ -1702,11 +1764,4 @@ fn draw_disconnected(ui: &mut Ui) {
         18.0,
         LIGHTGRAY,
     );
-}
-
-/// Formats a number with up to two decimals and no trailing zeros:
-/// 6 -> "6", 1.5 -> "1.5", 0.25 -> "0.25".
-fn trim_number(n: f32) -> String {
-    let s = format!("{n:.2}");
-    s.trim_end_matches('0').trim_end_matches('.').to_owned()
 }

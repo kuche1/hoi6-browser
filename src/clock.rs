@@ -4,20 +4,42 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// In-game hours that pass per real second, for speeds 1 to 7.
-const HOURS_PER_SECOND: [f32; 7] = [4.0, 8.0, 16.0, 32.0, 96.0, 240.0, 480.0];
+/// In-game hours that pass per real second, for speeds 1 to 10.
+const HOURS_PER_SECOND: [f32; 10] = [
+    4.0, 8.0, 16.0, 32.0, 96.0, 240.0, 480.0, 960.0, 1920.0, 2880.0,
+];
 
 /// How many speeds there are.
 pub const SPEEDS: u8 = HOURS_PER_SECOND.len() as u8;
+
+/// Speeds 1..=MAIN_SPEEDS are in the main interface and on +/-; the
+/// faster ones only in the debug menu.
+pub const MAIN_SPEEDS: u8 = 7;
 
 /// Real seconds one game day takes at `speed` (1..=SPEEDS).
 pub fn seconds_per_day_at(speed: u8) -> f32 {
     24.0 / HOURS_PER_SECOND[usize::from(speed.clamp(1, SPEEDS) - 1)]
 }
 
+/// A day length for display: "6 s", "0.25 s", "12.5 ms".
+pub fn format_day_length(seconds: f32) -> String {
+    if seconds >= 0.1 {
+        format!("{} s", trim_number(seconds))
+    } else {
+        format!("{} ms", trim_number(seconds * 1000.0))
+    }
+}
+
+/// Up to two decimals, no trailing zeros: 6 -> "6", 1.5 -> "1.5".
+fn trim_number(n: f32) -> String {
+    let s = format!("{n:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
 /// Never run more ticks than this in one frame, so a long frame
 /// (e.g. a background tab) doesn't freeze the game catching up.
-const MAX_TICKS_PER_FRAME: u32 = 48;
+/// High enough for the fastest speed at 30 FPS.
+const MAX_TICKS_PER_FRAME: u32 = 96;
 
 const MONTH_NAMES: [&str; 12] = [
     "January",
@@ -148,8 +170,12 @@ impl Clock {
         self.paused = !self.paused;
     }
 
+    /// One speed up, but not past the main interface's fastest
+    /// (a faster debug speed stays as it is).
     pub fn faster(&mut self) {
-        self.speed = (self.speed + 1).min(HOURS_PER_SECOND.len() as u8);
+        if self.speed < MAIN_SPEEDS {
+            self.speed += 1;
+        }
     }
 
     pub fn set_speed(&mut self, speed: u8) {
@@ -239,6 +265,28 @@ mod tests {
             c.faster();
         }
         assert_eq!(got, [6.0, 3.0, 1.5, 0.75, 0.25, 0.1, 0.05]);
+    }
+
+    #[test]
+    fn debug_speeds_are_set_directly() {
+        let mut c = Clock::new(Date::new(2026, 1, 1));
+        c.set_speed(10);
+        assert_eq!(c.speed, 10);
+        c.faster();
+        assert_eq!(c.speed, 10);
+        c.slower();
+        assert_eq!(c.speed, 9);
+        c.set_speed(99);
+        assert_eq!(c.speed, SPEEDS);
+    }
+
+    #[test]
+    fn formats_day_lengths() {
+        assert_eq!(format_day_length(6.0), "6 s");
+        assert_eq!(format_day_length(0.25), "0.25 s");
+        assert_eq!(format_day_length(0.1), "0.1 s");
+        assert_eq!(format_day_length(0.05), "50 ms");
+        assert_eq!(format_day_length(seconds_per_day_at(9)), "12.5 ms");
     }
 
     #[test]
