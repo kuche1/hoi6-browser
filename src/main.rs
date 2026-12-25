@@ -1628,6 +1628,11 @@ async fn join_multiplayer(ui: &mut Ui) -> Option<(Game, You)> {
         }
         ui.begin_frame();
         clear_background(Color::from_rgba(20, 30, 45, 255));
+        // Which build this is: the browser and the server must match.
+        let hash = format!("Multiplayer Version: {:016x}", protocol::version());
+        let width = measure_text(&hash, None, 18, 1.0).width;
+        let x = ((screen_width() - width) / 2.0).round();
+        draw_text(&hash, x, screen_height() - 20.0, 18.0, GRAY);
         let back = [("Back".to_owned(), String::new())];
         let state = net::state();
         if outdated {
@@ -1764,9 +1769,12 @@ fn draw_menu(
     let panel = menu_panel(rows.len(), note.is_some());
     let (x, y) = (panel.x, panel.y);
     ui.panel(panel);
-    draw_text(title, x + 20.0, y + 44.0, 30.0, YELLOW);
+    let title = title_case(title);
+    let title_x = (x + (panel.w - measure_text(&title, None, 30, 1.0).width) / 2.0).round();
+    draw_text(&title, title_x, y + 44.0, 30.0, YELLOW);
     if let Some(note) = note {
-        draw_text(note, x + 20.0, y + 76.0, 18.0, LIGHTGRAY);
+        let note_x = (x + (panel.w - measure_text(note, None, 18, 1.0).width) / 2.0).round();
+        draw_text(note, note_x, y + 76.0, 18.0, LIGHTGRAY);
     }
     let mut chosen = None;
     for (i, (name, detail)) in rows.iter().enumerate() {
