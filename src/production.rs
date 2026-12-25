@@ -3,9 +3,9 @@
 //! Each country's provinces, and the factories standing on them, produce
 //! industry every hour. A share of it (the "factory share") builds more
 //! factories: every `FACTORY_COST` spent puts one, worth
-//! `FACTORY_INDUSTRY` per day, on a random province of the country: with
-//! `NEAR_CITY_FACTORY_CHANCE` a city or land near one (`CITY_PULL`),
-//! otherwise land farther out, favouring provinces with fewer factories. Factories belong to the land: whoever
+//! `FACTORY_INDUSTRY` per day, on a random province of the country,
+//! likelier the nearer a city (`CITY_PULL_FALLOFF`) and the fewer
+//! factories it has. Factories belong to the land: whoever
 //! holds the province gets their industry. The rest makes guns. A share of the guns
 //! (set per country, the "reinforce share") refills lost strength of its
 //! divisions; the rest, plus whatever reinforcement didn't need, trains
@@ -70,13 +70,11 @@ pub const DEFAULT_STOCKPILE_SHARE: f32 = 0.02;
 /// stockpile and new guns together.
 pub const REINFORCE_PER_HOUR: f32 = 2.0;
 
-/// Chance a new factory goes to a city or the land near one (when the
-/// country has both that and land farther out).
-pub const NEAR_CITY_FACTORY_CHANCE: f32 = 0.8;
-/// How strongly a city draws new factories to the provinces 0, 1 and 2
-/// steps from it. As a city fills up (fewer factories are more likely)
-/// they spread to its neighbours, so industry grows outward from cities.
-const CITY_PULL: [f32; 3] = [1.0, 0.5, 0.2];
+/// Each step farther from the nearest city multiplies a province's
+/// chance of getting a new factory by this. As a city fills up (fewer
+/// factories are more likely) they spread to the land around it, so
+/// industry grows outward from cities.
+const CITY_PULL_FALLOFF: f32 = 0.5;
 /// Factory share countries start with.
 pub const DEFAULT_FACTORY_SHARE: f32 = 0.25;
 
@@ -233,61 +231,41 @@ impl Production {
         (z >> 40) as f32 / (1u64 << 24) as f32
     }
 
-    /// Where `country`'s next factory goes: with
-    /// `NEAR_CITY_FACTORY_CHANCE` a province near one of its cities,
-    /// likelier the closer (`CITY_PULL`), otherwise land farther out (or
-    /// whichever of the two it has). Either way one with fewer factories
-    /// is more likely.
+    /// Where `country`'s next factory goes: a random province of its,
+    /// likelier the nearer one of its cities (`CITY_PULL_FALLOFF` per
+    /// step) and the fewer factories it has. Without cities, any province
+    /// with fewer factories is likelier.
     fn factory_site(&mut self, map: &Map, country: CountryId) -> Option<HexCoord> {
-        let ours = |c: HexCoord| map.get(c).is_some_and(|p| p.owner == Some(country));
-        // Each province near a city: the strongest pull on it.
-        let mut pull: HashMap<HexCoord, f32> = HashMap::new();
-        let mut draw = |c: HexCoord, strength: f32| {
-            if ours(c) {
-                let e = pull.entry(c).or_default();
-                *e = e.max(strength);
-            }
-        };
-        let cities = map
+        let land: Vec<HexCoord> = map
             .provinces()
             .iter()
-            .filter(|p| p.owner == Some(country) && p.terrain == Terrain::Urban);
-        for city in cities {
-            let c = city.coord;
-            draw(c, CITY_PULL[0]);
-            for n in c.neighbors() {
-                draw(n, CITY_PULL[1]);
-                for nn in n.neighbors() {
-                    if c.distance(nn) == 2 {
-                        draw(nn, CITY_PULL[2]);
-                    }
-                }
-            }
-        }
-        let far: Vec<(HexCoord, f32)> = map
-            .provinces()
-            .iter()
-            .filter(|p| p.owner == Some(country) && !pull.contains_key(&p.coord))
-            .map(|p| (p.coord, 1.0))
+            .filter(|p| p.owner == Some(country))
+            .map(|p| p.coord)
             .collect();
-        let mut near: Vec<(HexCoord, f32)> = pull.into_iter().collect();
-        // A fixed order, so the same seed places factories the same way.
-        near.sort_by_key(|&(c, _)| (c.row, c.col));
-        let to_near =
-            !near.is_empty() && (far.is_empty() || self.random() < NEAR_CITY_FACTORY_CHANCE);
-        let pool = if to_near { near } else { far };
-        let weights: Vec<f32> = pool
+        let cities: Vec<HexCoord> = land
             .iter()
-            .map(|&(c, w)| w / (1.0 + self.factories_at(c) as f32))
+            .copied()
+            .filter(|&c| map.get(c).is_some_and(|p| p.terrain == Terrain::Urban))
+            .collect();
+        let weights: Vec<f32> = land
+            .iter()
+            .map(|&c| {
+                let pull = cities
+                    .iter()
+                    .map(|&city| c.distance(city))
+                    .min()
+                    .map_or(1.0, |d| CITY_PULL_FALLOFF.powi(d));
+                pull / (1.0 + self.factories_at(c) as f32)
+            })
             .collect();
         let mut pick = self.random() * weights.iter().sum::<f32>();
-        for (&(c, _), w) in pool.iter().zip(&weights) {
+        for (&c, w) in land.iter().zip(&weights) {
             if pick < *w {
                 return Some(c);
             }
             pick -= w;
         }
-        pool.last().map(|&(c, _)| c)
+        land.last().copied()
     }
 
     pub fn factory_share(&self, country: CountryId) -> f32 {
@@ -745,18 +723,19 @@ uppppppp
     }
 
     #[test]
-    fn factories_go_to_cities_and_the_land_near_them() {
+    fn factories_are_likelier_nearer_cities() {
         let map = Map::parse(ROW_MAP).unwrap();
         let a = map.owner_at(HexCoord::new(0, 0)).unwrap();
         let mut p = Production::new(&map);
         p.seed(7);
         let n = sites(&mut p, &map, a);
-        // Near the city 80%: the city 1/1.7 of that, then 0.5 and 0.2.
-        assert!((850..=1050).contains(&n[0]), "{n:?}");
-        assert!((380..=560).contains(&n[1]), "{n:?}");
-        assert!((120..=260).contains(&n[2]), "{n:?}");
-        // The other 20% spread over the land farther out.
-        assert!(n[3..7].iter().all(|&c| (50..=160).contains(&c)), "{n:?}");
+        // Halving with each step: about 1008, 504, 252, 126, 63, 31, 16.
+        assert!((900..=1110).contains(&n[0]), "{n:?}");
+        assert!((430..=580).contains(&n[1]), "{n:?}");
+        assert!((200..=310).contains(&n[2]), "{n:?}");
+        assert!((85..=170).contains(&n[3]), "{n:?}");
+        assert!(n[3..7].windows(2).all(|w| w[0] >= w[1]), "{n:?}");
+        assert!(n[6] > 0, "no hard limit on the distance: {n:?}");
     }
 
     #[test]
