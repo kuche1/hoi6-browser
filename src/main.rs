@@ -482,16 +482,15 @@ fn draw_info(
         let text = format!("Declaring war on {}: {}", map.country(target).name, countdown(hours));
         lines.push((text, Color::new(1.0, 0.65, 0.2, 1.0)));
     }
-    if let (Session::Local, Some(_)) = (session, player) {
-        let text = "[Debug] `: debug menu".to_owned();
-        lines.push((text, DEBUG_COLOR));
-    }
     let h = 90.0 + lines.len() as f32 * 28.0;
     ui.panel(Rect::new(0.0, 0.0, 440.0, h));
     for (i, (text, color)) in lines.iter().enumerate() {
         draw_text(text, 10.0, 106.0 + i as f32 * 28.0, 18.0, *color);
     }
     draw_text(&format!("FPS: {}", get_fps()), 10.0, 22.0, 20.0, GRAY);
+    if let (Session::Local, Some(_)) = (session, player) {
+        draw_text("`: Debug", 110.0, 22.0, 18.0, GRAY);
+    }
 
     match player {
         None => {
