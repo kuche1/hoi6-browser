@@ -12,11 +12,29 @@
     <canvas id="glcanvas" tabindex="1" oncontextmenu="return false"></canvas>
     <script src="mq_js_bundle.js"></script>
     <script>
+        // Offline play: keep a copy of the game's files (see sw.js). Only
+        // there over HTTPS or on localhost.
+        if ("serviceWorker" in navigator) {
+            navigator.serviceWorker.register("sw.js");
+        }
+        // Whether the server answers: 0 checking, 1 up, 2 down. A HEAD
+        // request, which sw.js leaves alone, so a saved copy can't answer
+        // for it. Checked again every few seconds while it is down.
+        var server = { state: 0 };
+        function checkServer() {
+            fetch("index.html", { method: "HEAD", cache: "no-store" })
+                .then(function (r) { server.state = r.ok ? 1 : 2; })
+                .catch(function () { server.state = 2; })
+                .then(function () {
+                    if (server.state !== 1) setTimeout(checkServer, 5000);
+                });
+        }
+        checkServer();
         // Multiplayer: a WebSocket to /ws next to this page (see src/net.rs).
         var net = { ws: null, state: 2, inbox: [] };
         miniquad_add_plugin({
             name: "hoi6_net",
-            version: 2,
+            version: 3,
             register_plugin: function (importObject) {
                 importObject.env.net_connect = function () {
                     var url = new URL("ws", location.href);
@@ -40,6 +58,7 @@
                     net.inbox = [];
                 };
                 importObject.env.net_state = function () { return net.state; };
+                importObject.env.net_server_state = function () { return server.state; };
                 importObject.env.net_send = function (ptr, len) {
                     if (net.state === 1) {
                         net.ws.send(new Uint8Array(wasm_memory.buffer, ptr, len).slice());

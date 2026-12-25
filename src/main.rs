@@ -1556,17 +1556,23 @@ async fn choose_start(ui: &mut Ui) -> Start {
                 None => {}
             }
         } else {
+            // Loaded from the saved copy with the server down (see
+            // web/sw.js): single player only.
+            let down = net::server_up() == Some(false);
+            let multiplayer = if down {
+                "Unavailable while the server is down"
+            } else {
+                "Join the game on this server"
+            };
             let rows = [
                 ("Single Player".to_owned(), "Play against the AI".to_owned()),
-                (
-                    "Multiplayer".to_owned(),
-                    "Join the game on this server".to_owned(),
-                ),
+                ("Multiplayer".to_owned(), multiplayer.to_owned()),
             ];
-            match draw_menu(ui, "Salient", &rows, None) {
+            let note = down.then_some("The server is down: you can still play single player");
+            match draw_menu(ui, "Salient", &rows, note) {
                 Some(0) => choosing_map = true,
-                Some(_) => start = Some(Start::Multiplayer),
-                None => {}
+                Some(_) if !down => start = Some(Start::Multiplayer),
+                _ => {}
             }
         }
         next_frame().await;

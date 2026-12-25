@@ -17,6 +17,7 @@ mod js {
         pub fn net_connect();
         pub fn net_disconnect();
         pub fn net_state() -> i32;
+        pub fn net_server_state() -> i32;
         pub fn net_send(ptr: *const u8, len: u32);
         pub fn net_recv_len() -> i32;
         pub fn net_recv(ptr: *mut u8);
@@ -25,7 +26,7 @@ mod js {
     /// Lets the JS plugin check it matches this code.
     #[unsafe(no_mangle)]
     pub extern "C" fn hoi6_net_crate_version() -> u32 {
-        2
+        3
     }
 }
 
@@ -43,6 +44,20 @@ pub fn disconnect() {
     unsafe {
         js::net_disconnect()
     }
+}
+
+/// Whether the server answers, as the page last checked: `None` while
+/// still checking, and off the web (native builds, tests).
+pub fn server_up() -> Option<bool> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        match unsafe { js::net_server_state() } {
+            0 => None,
+            state => Some(state == 1),
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    None
 }
 
 pub fn state() -> NetState {
