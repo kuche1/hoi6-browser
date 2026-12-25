@@ -98,9 +98,6 @@ async fn play(ui: &mut Ui, mut game: Game, mut session: Session) {
     let mut open_box: Option<InfoBox> = None;
     // Single player: the debug menu, toggled with ` (backtick).
     let mut debug_open = false;
-    // Whether the game-over screen has come up for the current country
-    // (single player pauses then, once).
-    let mut game_over_shown = false;
 
     loop {
         ui.begin_frame();
@@ -126,6 +123,23 @@ async fn play(ui: &mut Ui, mut game: Game, mut session: Session) {
             Session::Remote { you, .. } => you.host,
         };
         let mut commands: Vec<Command> = Vec::new();
+        // All land lost: game over. Straight to spectating, before any of
+        // the country's UI is drawn; single player pauses.
+        if let Phase::Playing { player } = phase {
+            if game.map.province_count(player) == 0 {
+                phase = Phase::Spectating { was: player };
+                selection.clear();
+                selected = None;
+                picking_front = None;
+                if let Session::Local = session {
+                    // The AI takes over what is left of it.
+                    game.players.clear();
+                    if !game.clock.paused {
+                        commands.push(Command::TogglePause);
+                    }
+                }
+            }
+        }
         let map = &game.map;
         let units = &game.units;
 
@@ -354,20 +368,13 @@ async fn play(ui: &mut Ui, mut game: Game, mut session: Session) {
                 commands.extend(draw_country_panel(ui, &game, player, target));
             }
         }
-        // Set to the country played (or last played) to go back to the
-        // country picker.
-        let mut switch_country: Option<CountryId> = None;
+        // Set to go back to the country picker.
+        let mut switch_country = false;
         // Set to leave this game for the main menu.
         let mut main_menu = false;
         if debug_open && in_game {
             match draw_debug_menu(ui, &game.clock) {
-                Some(DebugAction::SwitchCountry) => {
-                    switch_country = match phase {
-                        Phase::Playing { player } => Some(player),
-                        Phase::Spectating { was } => Some(was),
-                        Phase::ChooseCountry { .. } => None,
-                    };
-                }
+                Some(DebugAction::SwitchCountry) => switch_country = true,
                 Some(DebugAction::SetSpeed(speed)) => {
                     commands.push(Command::SetSpeed(speed));
                 }
@@ -397,28 +404,6 @@ async fn play(ui: &mut Ui, mut game: Game, mut session: Session) {
             }
             Phase::Playing { player } => {
                 commands.extend(draw_clock(ui, &game.clock, controls_clock));
-                // All land lost: game over. Single player pauses once.
-                let local = matches!(session, Session::Local);
-                if map.province_count(player) == 0 {
-                    if !game_over_shown && local && !game.clock.paused {
-                        commands.push(Command::TogglePause);
-                    }
-                    game_over_shown = true;
-                    match draw_game_over(ui, map, player, local) {
-                        Some(GameOverChoice::AnotherCountry) => switch_country = Some(player),
-                        Some(GameOverChoice::MainMenu) => main_menu = true,
-                        Some(GameOverChoice::KeepWatching) => {
-                            phase = Phase::Spectating { was: player };
-                            selection.clear();
-                            debug_open = false;
-                            // The AI takes over what is left of it.
-                            if local {
-                                game.players.clear();
-                            }
-                        }
-                        None => {}
-                    }
-                }
                 let (have, full) = units.army_strength(player);
                 let percent = if full > 0.0 { have / full } else { 1.0 };
                 let stockpile = game.production.stockpile(player) / full.max(1.0);
@@ -437,23 +422,20 @@ async fn play(ui: &mut Ui, mut game: Game, mut session: Session) {
                 commands.extend(draw_clock(ui, &game.clock, controls_clock));
                 let local = matches!(session, Session::Local);
                 match draw_spectating(ui, map, was, local) {
-                    Some(GameOverChoice::AnotherCountry) => switch_country = Some(was),
+                    Some(GameOverChoice::AnotherCountry) => switch_country = true,
                     Some(GameOverChoice::MainMenu) => main_menu = true,
-                    Some(GameOverChoice::KeepWatching) | None => {}
+                    None => {}
                 }
             }
         }
-        if let Some(country) = switch_country {
-            // Back to the picker to play as another country; the clock
-            // stops meanwhile.
-            phase = Phase::ChooseCountry {
-                candidate: Some(country),
-            };
+        if switch_country {
+            // Back to the picker to play as another country, with none
+            // picked yet; the clock stops meanwhile.
+            phase = Phase::ChooseCountry { candidate: None };
             game.players.clear();
             selection.clear();
             selected = None;
             debug_open = false;
-            game_over_shown = false;
         }
         if let Session::Remote {
             disconnected: true, ..
@@ -1781,46 +1763,26 @@ fn draw_clock(ui: &mut Ui, clock: &Clock, controls: bool) -> Vec<Command> {
 
 enum GameOverChoice {
     AnotherCountry,
-    KeepWatching,
     MainMenu,
 }
 
-/// Centered panel shown when `player` has lost all its land. Playing on
-/// as another country is offered in single player (`local`) only.
-fn draw_game_over(ui: &mut Ui, map: &Map, player: CountryId, local: bool) -> Option<GameOverChoice> {
-    const W: f32 = 420.0;
-    let mut choices = vec![
-        ("Keep Watching", GameOverChoice::KeepWatching),
-        ("Main Menu", GameOverChoice::MainMenu),
-    ];
-    if local {
-        choices.insert(0, ("Play As Another Country", GameOverChoice::AnotherCountry));
-    }
-    let h = 108.0 + choices.len() as f32 * 44.0;
-    let x = ((screen_width() - W) / 2.0).round();
-    let y = ((screen_height() - h) / 2.0).round();
-    ui.panel(Rect::new(x, y, W, h));
-    draw_text("Game Over", x + 20.0, y + 42.0, 32.0, ORANGE);
-    let text = format!("{} has lost all its land", map.country(player).name);
-    draw_text(&text, x + 20.0, y + 74.0, 20.0, LIGHTGRAY);
-    button_column(ui, Rect::new(x + 20.0, y + 96.0, W - 40.0, 34.0), choices)
-}
-
-/// Spectating: a small panel at the bottom to play on as another country
-/// (single player, `local`, only) or go back to the main menu.
+/// Spectating after losing all land: a panel at the bottom to play on as
+/// another country (single player, `local`, only) or go back to the main
+/// menu.
 fn draw_spectating(ui: &mut Ui, map: &Map, was: CountryId, local: bool) -> Option<GameOverChoice> {
     const W: f32 = 420.0;
     let mut choices = vec![("Main Menu", GameOverChoice::MainMenu)];
     if local {
         choices.insert(0, ("Play As Another Country", GameOverChoice::AnotherCountry));
     }
-    let h = 40.0 + choices.len() as f32 * 44.0;
+    let h = 78.0 + choices.len() as f32 * 44.0;
     let x = ((screen_width() - W) / 2.0).round();
     let y = (screen_height() - h - 20.0).round();
     ui.panel(Rect::new(x, y, W, h));
+    draw_text("Game Over", x + 20.0, y + 34.0, 28.0, ORANGE);
     let text = format!("{} has lost all its land", map.country(was).name);
-    draw_text(&text, x + 20.0, y + 26.0, 20.0, LIGHTGRAY);
-    button_column(ui, Rect::new(x + 20.0, y + 38.0, W - 40.0, 34.0), choices)
+    draw_text(&text, x + 20.0, y + 62.0, 20.0, LIGHTGRAY);
+    button_column(ui, Rect::new(x + 20.0, y + 76.0, W - 40.0, 34.0), choices)
 }
 
 /// Buttons stacked downward from `first`, 10 pixels apart; returns the
@@ -1851,7 +1813,6 @@ fn draw_debug_menu(ui: &mut Ui, clock: &Clock) -> Option<DebugAction> {
     let top = 114.0;
     ui.panel(Rect::new(x, top, W, 140.0));
     draw_text("Debug", x + 10.0, top + 24.0, 22.0, DEBUG_COLOR);
-    draw_text("` to close", x + W - 84.0, top + 24.0, 16.0, GRAY);
     let mut action = None;
     let switch = Rect::new(x + 10.0, top + 36.0, W - 20.0, 32.0);
     if ui.button(switch, "Take Control Of Another Country") {
