@@ -4,12 +4,8 @@
 
 | | |
 |---|---|
-
 | ![Terrain map](docs/screenshots/terrain-map.png) | ![War](docs/screenshots/war.png) |
-|---|---|
-
 | ![Industry](docs/screenshots/industry.png) | ![Diplomacy](docs/screenshots/diplomacy.png) |
-|---|---|
 
 ## Selfhost
 
