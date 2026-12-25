@@ -19,13 +19,18 @@
         }
         // Whether the server answers: 0 checking, 1 up, 2 down. A HEAD
         // request, which sw.js leaves alone, so a saved copy can't answer
-        // for it. Checked again every few seconds while it is down.
-        var server = { state: 0 };
+        // for it. Checked on load and whenever the game asks (e.g. after
+        // losing the multiplayer connection), then every few seconds while
+        // it is down.
+        var server = { state: 0, checking: false };
         function checkServer() {
+            if (server.checking) return;
+            server.checking = true;
             fetch("index.html", { method: "HEAD", cache: "no-store" })
                 .then(function (r) { server.state = r.ok ? 1 : 2; })
                 .catch(function () { server.state = 2; })
                 .then(function () {
+                    server.checking = false;
                     if (server.state !== 1) setTimeout(checkServer, 5000);
                 });
         }
@@ -59,6 +64,7 @@
                 };
                 importObject.env.net_state = function () { return net.state; };
                 importObject.env.net_server_state = function () { return server.state; };
+                importObject.env.net_check_server = checkServer;
                 importObject.env.net_send = function (ptr, len) {
                     if (net.state === 1) {
                         net.ws.send(new Uint8Array(wasm_memory.buffer, ptr, len).slice());

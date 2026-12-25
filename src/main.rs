@@ -111,7 +111,12 @@ async fn play(ui: &mut Ui, mut game: Game, mut session: Session) {
                     snapshot.apply_to(&mut game);
                 }
             }
-            *disconnected = net::state() == NetState::Closed;
+            let lost = net::state() == NetState::Closed;
+            if lost && !*disconnected {
+                // Is it the server, or just this connection?
+                net::check_server();
+            }
+            *disconnected = lost;
             if let (Phase::ChooseCountry { .. }, Some(player)) = (&phase, you.country) {
                 phase = Phase::Playing { player };
                 selected = None;
@@ -451,7 +456,11 @@ async fn play(ui: &mut Ui, mut game: Game, mut session: Session) {
             disconnected: true, ..
         } = session
         {
-            draw_disconnected(ui);
+            if net::server_up() == Some(false) {
+                draw_server_down_banner("Exit to the main menu (Escape) to play single player");
+            } else {
+                draw_disconnected(ui);
+            }
         }
 
         // Carry out what the player did, and let time pass. Spectators
@@ -1532,6 +1541,9 @@ enum Start {
 /// The start screen, shown before anything else: single player (then its
 /// map) or multiplayer. Runs its own frames until the player picks.
 async fn choose_start(ui: &mut Ui) -> Start {
+    // Back from a game or the multiplayer screens: the server may have
+    // gone down meanwhile.
+    net::check_server();
     // Picking a single player map, after choosing single player.
     let mut choosing_map = false;
     loop {
@@ -1544,7 +1556,7 @@ async fn choose_start(ui: &mut Ui) -> Start {
         // web/sw.js): single player only.
         let down = net::server_up() == Some(false);
         if down {
-            draw_server_down_banner();
+            draw_server_down_banner("You can still play single player");
         }
         if choosing_map {
             let mut rows: Vec<(String, String)> = SCENARIOS
@@ -1592,6 +1604,8 @@ async fn join_multiplayer(ui: &mut Ui) -> Option<(Game, You)> {
     let mut host = None;
     let mut hello_sent = false;
     let mut outdated = false;
+    // Whether the server was checked after the connection closed.
+    let mut checked = false;
     loop {
         // Set by Back; acted on after the frame, so the click doesn't
         // also land on the menu shown next.
@@ -1623,6 +1637,14 @@ async fn join_multiplayer(ui: &mut Ui) -> Option<(Game, You)> {
                 leave = true;
             }
         } else if state == NetState::Closed {
+            if !checked {
+                // Is it the server, or just this connection?
+                net::check_server();
+                checked = true;
+            }
+            if net::server_up() == Some(false) {
+                draw_server_down_banner("Go back to play single player");
+            }
             if draw_menu(ui, "Can't reach the multiplayer server", &back, None).is_some() {
                 leave = true;
             }
@@ -1716,9 +1738,9 @@ async fn escape_menu(ui: &mut Ui, background: &Texture2D, debug: bool) -> MenuCh
     }
 }
 
-/// A red strip across the top of the screen: the server is down, single
-/// player still works.
-fn draw_server_down_banner() {
+/// A red strip across the top of the screen saying the server is down,
+/// with `hint` (what the player can still do) below.
+fn draw_server_down_banner(hint: &str) {
     const H: f32 = 76.0;
     let w = screen_width();
     draw_rectangle(0.0, 0.0, w, H, Color::new(0.6, 0.12, 0.1, 1.0));
@@ -1728,7 +1750,7 @@ fn draw_server_down_banner() {
         draw_text(text, ((w - width) / 2.0).round(), y, f32::from(size), color);
     };
     centered("The server is down", 32, 34.0, WHITE);
-    centered("You can still play single player", 20, 60.0, Color::new(1.0, 0.85, 0.8, 1.0));
+    centered(hint, 20, 60.0, Color::new(1.0, 0.85, 0.8, 1.0));
 }
 
 /// A centered panel with a title, an optional note, and a button per row

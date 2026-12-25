@@ -18,6 +18,7 @@ mod js {
         pub fn net_disconnect();
         pub fn net_state() -> i32;
         pub fn net_server_state() -> i32;
+        pub fn net_check_server();
         pub fn net_send(ptr: *const u8, len: u32);
         pub fn net_recv_len() -> i32;
         pub fn net_recv(ptr: *mut u8);
@@ -58,6 +59,15 @@ pub fn server_up() -> Option<bool> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     None
+}
+
+/// Asks the page to check again whether the server answers; see
+/// [`server_up`].
+pub fn check_server() {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        js::net_check_server()
+    }
 }
 
 pub fn state() -> NetState {
