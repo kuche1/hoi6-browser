@@ -3,7 +3,7 @@
 - 1936 map details: Danzig is German (it was a Free City), Iceland is Danish, islands like the Dodecanese are too small for a hex; no Spanish Civil War, Ethiopia, or other start-of-game events.
 - Microstates (Luxembourg, Andorra, Monaco, ...) are smaller than a hex and currently missing.
 - Feedback when a move order is impossible (e.g. a flash or a message).
-- AI: other countries don't move, attack or declare war yet.
+- AI: countries at war hold their front and attack, but none ever declares war, and none changes its production (it keeps the default shares).
 - Peace deals; occupied provinces currently just change owner.
 - Retreats: a broken division with no safe tile behind it is destroyed even if it isn't really surrounded.
 - Naval movement (ships, transports); for now islands are reached over shallows.
