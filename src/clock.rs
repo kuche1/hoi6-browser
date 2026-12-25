@@ -16,6 +16,9 @@ pub const SPEEDS: u8 = HOURS_PER_SECOND.len() as u8;
 /// faster ones only in the debug menu.
 pub const MAIN_SPEEDS: u8 = 7;
 
+/// The speed a new game starts at.
+pub const DEFAULT_SPEED: u8 = 3;
+
 /// Real seconds one game day takes at `speed` (1..=SPEEDS).
 pub fn seconds_per_day_at(speed: u8) -> f32 {
     24.0 / HOURS_PER_SECOND[usize::from(speed.clamp(1, SPEEDS) - 1)]
@@ -150,7 +153,7 @@ impl Clock {
     pub fn new(start: Date) -> Self {
         Self {
             date: start,
-            speed: 1,
+            speed: DEFAULT_SPEED,
             paused: true,
             pending: 0.0,
         }
@@ -237,8 +240,16 @@ mod tests {
     }
 
     #[test]
+    fn new_clock_is_paused_at_the_default_speed() {
+        let c = Clock::new(Date::new(2026, 1, 1));
+        assert!(c.paused);
+        assert_eq!(c.speed, DEFAULT_SPEED);
+    }
+
+    #[test]
     fn paused_clock_does_not_tick() {
         let mut c = Clock::new(Date::new(2026, 1, 1));
+        c.set_speed(1);
         assert_eq!(c.update(10.0), 0);
         c.toggle_pause();
         assert_eq!(c.update(1.0), 4);
@@ -248,6 +259,7 @@ mod tests {
     #[test]
     fn speed_is_clamped() {
         let mut c = Clock::new(Date::new(2026, 1, 1));
+        c.set_speed(1);
         c.slower();
         assert_eq!(c.speed, 1);
         for _ in 0..10 {
@@ -259,6 +271,7 @@ mod tests {
     #[test]
     fn day_lengths_per_speed() {
         let mut c = Clock::new(Date::new(2026, 1, 1));
+        c.set_speed(1);
         let mut got = Vec::new();
         for _ in 0..7 {
             got.push(c.seconds_per_day());
