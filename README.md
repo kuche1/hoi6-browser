@@ -6,9 +6,9 @@
 
 | | |
 |---|---|
-| ![Political map](docs/screenshots/political-map.png) Political map | ![Terrain map](docs/screenshots/terrain-map.png) Terrain map (F2) |
-| ![War front](docs/screenshots/war-front.png) A war with Poland: the front line and divisions attacking | ![Divisions](docs/screenshots/divisions.png) All divisions selected |
-| ![Industry](docs/screenshots/industry.png) Industry panel: factories vs. guns | ![Diplomacy](docs/screenshots/diplomacy.png) Another country's panel, with the option to declare war |
+| ![Terrain map](docs/screenshots/terrain-map.png) Terrain map (F2) | ![War front](docs/screenshots/war-front.png) A war with Poland: the front line and divisions attacking |
+| ![Divisions](docs/screenshots/divisions.png) All divisions selected | ![Industry](docs/screenshots/industry.png) Industry panel: factories vs. guns |
+| ![Diplomacy](docs/screenshots/diplomacy.png) Another country's panel, with the option to declare war | |
 
 ## Selfhost
 
