@@ -208,7 +208,11 @@ impl Game {
             self.production.add_captured(country, strength);
         }
         self.production.tick(&self.map, &mut self.units);
-        units::defeat_landless_countries(&self.map, &mut self.diplomacy, &mut self.units);
+        let defeated =
+            units::defeat_landless_countries(&self.map, &mut self.diplomacy, &mut self.units);
+        for country in defeated {
+            self.production.drop_front_against(country);
+        }
     }
 }
 
@@ -248,6 +252,39 @@ mod tests {
             },
         );
         assert_eq!(game.units.get(polish).unwrap().front, Front::Attack);
+    }
+
+    #[test]
+    fn fronts_against_a_defeated_country_become_fronts_against_all_enemies() {
+        let mut game = Game::new(0);
+        let germany = find(&game, "Germany");
+        let albania = find(&game, "Albania");
+        let ours = game.units.iter().find(|d| d.owner == germany).unwrap().id;
+        game.apply(
+            germany,
+            Command::SetFront {
+                ids: vec![ours],
+                front: Front::Attack,
+                against: Some(albania),
+            },
+        );
+        assert_eq!(game.production.new_front_against(germany), Some(albania));
+        game.diplomacy.declare_war(germany, albania);
+        // Albania's land all taken.
+        let land: Vec<HexCoord> = game
+            .map
+            .provinces()
+            .iter()
+            .filter(|p| p.owner == Some(albania))
+            .map(|p| p.coord)
+            .collect();
+        for coord in land {
+            game.map.set_owner(coord, germany);
+        }
+        game.tick_hour();
+        assert_eq!(game.production.new_front_against(germany), None);
+        let d = game.units.get(ours).unwrap();
+        assert_eq!((d.front, d.front_against), (Front::Attack, None));
     }
 
     #[test]

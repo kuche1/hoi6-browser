@@ -405,6 +405,12 @@ impl Production {
         };
     }
 
+    /// New divisions meant for the front along `country`'s border (gone:
+    /// defeated) join the front against every enemy instead.
+    pub fn drop_front_against(&mut self, country: CountryId) {
+        self.new_front_against.retain(|_, against| *against != country);
+    }
+
     /// Puts captured equipment no division could use (in strength points)
     /// toward `country`'s next division.
     pub fn add_captured(&mut self, country: CountryId, strength: f32) {

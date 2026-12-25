@@ -290,6 +290,16 @@ impl Units {
         }
     }
 
+    /// Divisions on the front along `country`'s border (gone: defeated)
+    /// switch to the front against every enemy, keeping attack or hold.
+    pub fn drop_front_against(&mut self, country: CountryId) {
+        for d in &mut self.divisions {
+            if d.front_against == Some(country) {
+                d.front_against = None;
+            }
+        }
+    }
+
     /// Stops a division where it is, cancelling its orders.
     pub fn halt(&mut self, id: DivisionId) {
         if let Some(d) = self
@@ -908,18 +918,26 @@ impl Units {
 
 /// A country at war that has lost all its land is defeated: its wars end
 /// and its remaining divisions are disbanded.
-pub fn defeat_landless_countries(map: &Map, diplomacy: &mut Diplomacy, units: &mut Units) {
+pub fn defeat_landless_countries(
+    map: &Map,
+    diplomacy: &mut Diplomacy,
+    units: &mut Units,
+) -> Vec<CountryId> {
     let at_war: Vec<CountryId> = map
         .countries()
         .map(|(id, _)| id)
         .filter(|&id| diplomacy.enemies(id).next().is_some())
         .collect();
+    let mut defeated = Vec::new();
     for country in at_war {
         if map.province_count(country) == 0 {
             diplomacy.end_wars_of(country);
             units.remove_country(country);
+            units.drop_front_against(country);
+            defeated.push(country);
         }
     }
+    defeated
 }
 
 const PATH_COLOR: Color = Color::new(0.1, 0.9, 0.2, 0.9);
