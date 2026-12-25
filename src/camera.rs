@@ -53,6 +53,13 @@ impl Camera {
         );
     }
 
+    /// Moves the view so the world point `p` is in the middle of the
+    /// screen (as far as the map edge allows), keeping the zoom.
+    pub fn center_on(&mut self, p: Vec2) {
+        self.offset = p - screen_size() / 2.0 / self.zoom;
+        self.clamp();
+    }
+
     pub fn world_to_screen(&self, p: Vec2) -> Vec2 {
         (p - self.offset) * self.zoom
     }

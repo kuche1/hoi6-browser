@@ -585,6 +585,14 @@ fn pick_capital(map: &Map, country: CountryId) -> Option<HexCoord> {
         .map(|p| p.coord)
 }
 
+impl Production {
+    /// Where `country`'s new divisions appear (see [`deploy_site`]): its
+    /// capital if it still holds it, otherwise its province nearest it.
+    pub fn deploy_site(&self, map: &Map, country: CountryId) -> Option<HexCoord> {
+        deploy_site(map, self.capitals.get(&country).copied(), country)
+    }
+}
+
 /// Where new divisions appear: the capital if still held, otherwise the
 /// owned province closest to it.
 fn deploy_site(map: &Map, capital: Option<HexCoord>, country: CountryId) -> Option<HexCoord> {

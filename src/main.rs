@@ -334,7 +334,12 @@ async fn play(ui: &mut Ui, mut game: Game, mut session: Session) {
             let hint = format!("Click a country {verb}  ({key}: all enemies)");
             ui.tooltip(&hint, Rect::new(mouse.x + 16.0, mouse.y + 8.0, 0.0, 16.0));
         }
-        draw_info(ui, &game, &session, &phase, selected);
+        if draw_info(ui, &game, &session, &phase, selected) {
+            // The player's country was clicked: look at its capital.
+            if let Some(at) = player.and_then(|p| game.production.deploy_site(&game.map, p)) {
+                camera.center_on(at.to_world(HEX_SIZE));
+            }
+        }
         if let Some(player) = player {
             let ids = selection.selected().to_vec();
             // Bottom left: a button (or A) that selects every division of
@@ -505,15 +510,16 @@ async fn play(ui: &mut Ui, mut game: Game, mut session: Session) {
 }
 
 /// Top-left panel: who you play, controls, and in multiplayer who else
-/// plays.
+/// plays. Returns whether the player's country (its name) was clicked.
 fn draw_info(
     ui: &mut Ui,
     game: &Game,
     session: &Session,
     phase: &Phase,
     selected: Option<HexCoord>,
-) {
+) -> bool {
     let map = &game.map;
+    let mut clicked = false;
     let player = match *phase {
         Phase::Playing { player } => Some(player),
         Phase::ChooseCountry { .. } | Phase::Spectating { .. } => None,
@@ -575,7 +581,15 @@ fn draw_info(
             let c = map.country(player);
             draw_rectangle(10.0, 33.0, 22.0, 22.0, c.color);
             draw_rectangle_lines(10.0, 33.0, 22.0, 22.0, 1.0, WHITE);
-            draw_text(&c.name, 42.0, 50.0, 24.0, WHITE);
+            let width = measure_text(&c.name, None, 24, 1.0).width;
+            let name = Rect::new(6.0, 30.0, 36.0 + width + 8.0, 28.0);
+            let hovered = name.contains(Vec2::from(mouse_position()));
+            let color = if hovered { YELLOW } else { WHITE };
+            draw_text(&c.name, 42.0, 50.0, 24.0, color);
+            if hovered {
+                ui.tooltip(&format!("Center the camera on {}", c.name), name);
+                clicked = is_mouse_button_pressed(MouseButton::Left);
+            }
         }
     }
 
@@ -590,6 +604,7 @@ fn draw_info(
     if let Some(p) = selected.and_then(|c| map.get(c)) {
         draw_province_panel(ui, map, p, game.production.factories_at(p.coord));
     }
+    clicked
 }
 
 /// Bottom-right panel about the selected province: terrain and owner.
