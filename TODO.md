@@ -17,3 +17,4 @@
 - Scheduled wars: a scenario can say that country A and country B go to war on date C (e.g. historical wars on the 1936 map).
 - Fog of war: hide what other countries have, including their army (divisions on the map, the army line in the country panel) and factories, beyond what you could plausibly know.
 - Sounds and music.
+- Playtest: have Claude play the game for a while and report any bugs it finds.
