@@ -1540,6 +1540,12 @@ async fn choose_start(ui: &mut Ui) -> Start {
         let mut start = None;
         ui.begin_frame();
         clear_background(Color::from_rgba(20, 30, 45, 255));
+        // Loaded from the saved copy with the server down (see
+        // web/sw.js): single player only.
+        let down = net::server_up() == Some(false);
+        if down {
+            draw_server_down_banner();
+        }
         if choosing_map {
             let mut rows: Vec<(String, String)> = SCENARIOS
                 .iter()
@@ -1556,9 +1562,6 @@ async fn choose_start(ui: &mut Ui) -> Start {
                 None => {}
             }
         } else {
-            // Loaded from the saved copy with the server down (see
-            // web/sw.js): single player only.
-            let down = net::server_up() == Some(false);
             let multiplayer = if down {
                 "Unavailable while the server is down"
             } else {
@@ -1568,8 +1571,7 @@ async fn choose_start(ui: &mut Ui) -> Start {
                 ("Single Player".to_owned(), "Play against the AI".to_owned()),
                 ("Multiplayer".to_owned(), multiplayer.to_owned()),
             ];
-            let note = down.then_some("The server is down: you can still play single player");
-            match draw_menu(ui, "Salient", &rows, note) {
+            match draw_menu(ui, "Salient", &rows, None) {
                 Some(0) => choosing_map = true,
                 Some(_) if !down => start = Some(Start::Multiplayer),
                 _ => {}
@@ -1712,6 +1714,21 @@ async fn escape_menu(ui: &mut Ui, background: &Texture2D, debug: bool) -> MenuCh
             return choice;
         }
     }
+}
+
+/// A red strip across the top of the screen: the server is down, single
+/// player still works.
+fn draw_server_down_banner() {
+    const H: f32 = 76.0;
+    let w = screen_width();
+    draw_rectangle(0.0, 0.0, w, H, Color::new(0.6, 0.12, 0.1, 1.0));
+    draw_rectangle(0.0, H - 3.0, w, 3.0, Color::new(1.0, 0.45, 0.3, 1.0));
+    let centered = |text: &str, size: u16, y: f32, color: Color| {
+        let width = measure_text(text, None, size, 1.0).width;
+        draw_text(text, ((w - width) / 2.0).round(), y, f32::from(size), color);
+    };
+    centered("The server is down", 32, 34.0, WHITE);
+    centered("You can still play single player", 20, 60.0, Color::new(1.0, 0.85, 0.8, 1.0));
 }
 
 /// A centered panel with a title, an optional note, and a button per row
