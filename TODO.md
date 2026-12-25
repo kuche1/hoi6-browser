@@ -16,3 +16,4 @@
 - Exploit: fill the stockpile to max, then set deploy strength to the minimum: cheap low-strength divisions come out fast and the stockpile refills them right away, so you can spam divisions.
 - Scheduled wars: a scenario can say that country A and country B go to war on date C (e.g. historical wars on the 1936 map).
 - Fog of war: hide what other countries have, including their army (divisions on the map, the army line in the country panel) and factories, beyond what you could plausibly know.
+- Sounds and music.
