@@ -18,7 +18,9 @@ terrain type from elevation and land cover sampled across the hex. The
 land hex at (or nearest) each city in `CITIES` is made urban too, since
 land cover alone misses compact cities. Short
 sea gaps between separate landmasses become walkable shallows, and every
-island is linked to other land that way. The map
+island is linked to other land that way. Land of a country that can only
+be reached through another country (Sardinia past French Corsica) also
+gets shallows straight to the rest of its country, if close. The map
 uses a Lambert azimuthal equal-area projection centered on Europe, and the
 hex layout must match src/hex.rs (pointy-top, odd rows shifted right).
 """
@@ -67,6 +69,9 @@ SEA, PLAINS, FOREST, HILLS, MOUNTAINS, MARSH, DESERT, URBAN = "~pfhmwdu"
 SHALLOWS = "s"
 # Widest gap (in sea hexes) that becomes shallows.
 MAX_SHALLOWS_GAP = 2
+# Longest sea route (in sea hexes) that links a country's cut-off land
+# to the rest of it. Farther land (Iceland, overseas colonies) stays cut off.
+MAX_OWN_LINK = 6
 
 COLS = 110
 # Projection center (degrees).
@@ -546,6 +551,90 @@ def mark_shallows(grid, terrain):
     return len(marked)
 
 
+def link_own_land(grid, terrain):
+    """Gives every part of a country that can't be reached from the rest
+    of it over its own land and shallows (only through foreign land) the
+    shortest sea route to the rest, as shallows, if at most MAX_OWN_LINK
+    sea hexes long. Returns how many hexes became shallows."""
+    rows, cols = len(grid), len(grid[0])
+    inside = lambda c, r: 0 <= r < rows and 0 <= c < cols
+
+    def neighbours(c, r):
+        if r % 2 == 0:
+            deltas = [(1, 0), (-1, 0), (-1, -1), (0, -1), (-1, 1), (0, 1)]
+        else:
+            deltas = [(1, 0), (-1, 0), (0, -1), (1, -1), (0, 1), (1, 1)]
+        return [(c + dc, r + dr) for dc, dr in deltas if inside(c + dc, r + dr)]
+
+    def parts(tag):
+        """The country's land in groups joined by its land and shallows,
+        largest first."""
+        own = {(c, r) for r in range(rows) for c in range(cols) if grid[r][c] == tag}
+        seen, groups = set(), []
+        for start in sorted(own):
+            if start in seen:
+                continue
+            seen.add(start)
+            stack, group = [start], set()
+            while stack:
+                cell = stack.pop()
+                if cell in own:
+                    group.add(cell)
+                for nb in neighbours(*cell):
+                    c, r = nb
+                    if nb not in seen and (nb in own or terrain[r][c] == SHALLOWS):
+                        seen.add(nb)
+                        stack.append(nb)
+            groups.append(group)
+        groups.sort(key=lambda g: (-len(g), min(g)))
+        return own, groups
+
+    added = 0
+    for tag in sorted({t for row in grid for t in row if t != "---"}):
+        # Smallest part first; each link can join parts, so look again.
+        tried = set()
+        while True:
+            own, groups = parts(tag)
+            cut_off = [g for g in groups[1:] if min(g) not in tried]
+            if not cut_off:
+                break
+            group = cut_off[-1]
+            tried.add(min(group))
+            # Breadth-first over open water to the country's other land.
+            came = {cell: None for cell in group}
+            frontier = sorted(group)
+            depth = {cell: 0 for cell in group}
+            found = None
+            i = 0
+            while found is None and i < len(frontier):
+                cell = frontier[i]
+                i += 1
+                if depth[cell] > MAX_OWN_LINK:
+                    break
+                for nb in neighbours(*cell):
+                    c, r = nb
+                    if nb in came:
+                        continue
+                    if nb in own and nb not in group:
+                        if depth[cell] <= MAX_OWN_LINK:
+                            came[nb] = cell
+                            found = nb
+                        break
+                    if grid[r][c] == "---":
+                        came[nb] = cell
+                        depth[nb] = depth[cell] + 1
+                        frontier.append(nb)
+            if found is None:
+                continue
+            cell = came[found]
+            while came[cell] is not None:
+                if terrain[cell[1]][cell[0]] == SEA:
+                    terrain[cell[1]][cell[0]] = SHALLOWS
+                    added += 1
+                cell = came[cell]
+    return added
+
+
 def download(url, path):
     if os.path.exists(path):
         return
@@ -682,6 +771,8 @@ def main():
         terrain.append(terrains)
     shallows = mark_shallows(grid, terrain)
     print(f"{shallows} shallows hexes", file=sys.stderr)
+    linked = link_own_land(grid, terrain)
+    print(f"{linked} shallows hexes link countries' cut-off land", file=sys.stderr)
     def owner_of(lon, lat):
         # A coastal city can fall just outside its country's coastline:
         # then try points around it, nearest first.
