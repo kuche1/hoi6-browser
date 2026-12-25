@@ -2,6 +2,9 @@
 
 *Screenshots taken on 2026.12.25, commit `e5feac2`*
 
+| | |
+|---|---|
+
 | ![Terrain map](docs/screenshots/terrain-map.png) | ![War](docs/screenshots/war.png) |
 |---|---|
 
