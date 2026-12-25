@@ -239,12 +239,17 @@ async fn play(ui: &mut Ui, mut game: Game, mut session: Session) {
         if is_key_pressed(KeyCode::F) {
             pick_front(&mut picking_front, &mut commands, &ids, Front::Attack);
         }
+        // Escape cancels picking a front, then clears the selection, and
+        // with nothing left to cancel opens the menu.
+        let mut open_menu = false;
         if is_key_pressed(KeyCode::Escape) {
             if picking_front.is_some() {
                 picking_front = None;
-            } else {
+            } else if !selection.selected().is_empty() || selected.is_some() {
                 selection.clear();
                 selected = None;
+            } else {
+                open_menu = true;
             }
         }
 
@@ -475,7 +480,20 @@ async fn play(ui: &mut Ui, mut game: Game, mut session: Session) {
         }
 
         ui.end_frame();
+        // The finished frame, frozen behind the menu.
+        let menu_background = open_menu.then(|| Texture2D::from_image(&get_screen_data()));
         next_frame().await;
+        if let Some(background) = menu_background {
+            // Single player stands still meanwhile; multiplayer goes on
+            // on the server.
+            let debug = !matches!(phase, Phase::ChooseCountry { .. })
+                && matches!(session, Session::Local);
+            match escape_menu(ui, &background, debug).await {
+                MenuChoice::Resume => {}
+                MenuChoice::Debug => debug_open = true,
+                MenuChoice::Exit => main_menu = true,
+            }
+        }
         // After the frame, so the click doesn't also land on the menu.
         if main_menu {
             if let Session::Remote { .. } = session {
@@ -545,9 +563,6 @@ fn draw_info(
     }
     draw_text(&format!("FPS: {}", get_fps()), 10.0, 22.0, 20.0, GRAY);
     let in_game = !matches!(phase, Phase::ChooseCountry { .. });
-    if let (Session::Local, true) = (session, in_game) {
-        draw_text("`: Debug", 110.0, 22.0, 18.0, GRAY);
-    }
 
     match player {
         None if in_game => {
@@ -1612,6 +1627,60 @@ async fn join_multiplayer(ui: &mut Ui) -> Option<(Game, You)> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MenuChoice {
+    Resume,
+    Debug,
+    Exit,
+}
+
+/// The menu Escape opens, over `background` (the game as it was). Escape
+/// again resumes. `debug`: whether to offer the debug menu.
+async fn escape_menu(ui: &mut Ui, background: &Texture2D, debug: bool) -> MenuChoice {
+    let mut choices = vec![("Resume", MenuChoice::Resume)];
+    if debug {
+        choices.push(("Debug", MenuChoice::Debug));
+    }
+    choices.push(("Exit to Main Menu", MenuChoice::Exit));
+    let rows: Vec<(String, String)> = choices
+        .iter()
+        .map(|(label, _)| ((*label).to_owned(), String::new()))
+        .collect();
+    loop {
+        ui.begin_frame();
+        clear_background(BLACK);
+        draw_texture_ex(
+            background,
+            0.0,
+            0.0,
+            WHITE,
+            DrawTextureParams {
+                dest_size: Some(vec2(screen_width(), screen_height())),
+                // Screen grabs come out upside down.
+                flip_y: true,
+                ..Default::default()
+            },
+        );
+        draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.0, 0.0, 0.0, 0.5));
+        let choice = match draw_menu(ui, "Menu", &rows, None) {
+            Some(i) => Some(choices[i].1),
+            None => is_key_pressed(KeyCode::Escape).then_some(MenuChoice::Resume),
+        };
+        if let Some(i) = choices.iter().position(|&(_, c)| c == MenuChoice::Debug) {
+            let row = menu_row(rows.len(), false, i);
+            if row.contains(Vec2::from(mouse_position())) {
+                ui.tooltip("Keybind: `", row);
+            }
+        }
+        ui.end_frame();
+        next_frame().await;
+        // Returned after the frame, so the click or key isn't seen twice.
+        if let Some(choice) = choice {
+            return choice;
+        }
+    }
+}
+
 /// A centered panel with a title, an optional note, and a button per row
 /// (name, detail). Returns the clicked row.
 fn draw_menu(
@@ -1620,25 +1689,16 @@ fn draw_menu(
     rows: &[(String, String)],
     note: Option<&str>,
 ) -> Option<usize> {
-    const W: f32 = 520.0;
-    const ROW_H: f32 = 64.0;
-    let note_h = if note.is_some() { 28.0 } else { 0.0 };
-    let h = 70.0 + note_h + rows.len() as f32 * (ROW_H + 10.0) + 10.0;
-    let x = (screen_width() - W) / 2.0;
-    let y = (screen_height() - h) / 2.0;
-    ui.panel(Rect::new(x, y, W, h));
+    let panel = menu_panel(rows.len(), note.is_some());
+    let (x, y) = (panel.x, panel.y);
+    ui.panel(panel);
     draw_text(title, x + 20.0, y + 44.0, 30.0, YELLOW);
     if let Some(note) = note {
         draw_text(note, x + 20.0, y + 76.0, 18.0, LIGHTGRAY);
     }
     let mut chosen = None;
     for (i, (name, detail)) in rows.iter().enumerate() {
-        let row = Rect::new(
-            x + 20.0,
-            y + 70.0 + note_h + i as f32 * (ROW_H + 10.0),
-            W - 40.0,
-            ROW_H,
-        );
+        let row = menu_row(rows.len(), note.is_some(), i);
         if ui.button(row, "") {
             chosen = Some(i);
         }
@@ -1647,6 +1707,30 @@ fn draw_menu(
         draw_text(&title_case(detail), row.x + 16.0, row.y + 50.0, 18.0, LIGHTGRAY);
     }
     chosen
+}
+
+const MENU_W: f32 = 520.0;
+const MENU_ROW_H: f32 = 64.0;
+
+/// Where [`draw_menu`] puts its panel, for `rows` rows and maybe a note.
+fn menu_panel(rows: usize, note: bool) -> Rect {
+    let note_h = if note { 28.0 } else { 0.0 };
+    let h = 70.0 + note_h + rows as f32 * (MENU_ROW_H + 10.0) + 10.0;
+    let x = (screen_width() - MENU_W) / 2.0;
+    let y = (screen_height() - h) / 2.0;
+    Rect::new(x, y, MENU_W, h)
+}
+
+/// Where [`draw_menu`] puts row `i` of `rows`.
+fn menu_row(rows: usize, note: bool, i: usize) -> Rect {
+    let panel = menu_panel(rows, note);
+    let note_h = if note { 28.0 } else { 0.0 };
+    Rect::new(
+        panel.x + 20.0,
+        panel.y + 70.0 + note_h + i as f32 * (MENU_ROW_H + 10.0),
+        MENU_W - 40.0,
+        MENU_ROW_H,
+    )
 }
 
 /// Bottom panel for picking a country. Returns the country once confirmed;
@@ -1813,6 +1897,7 @@ fn draw_debug_menu(ui: &mut Ui, clock: &Clock) -> Option<DebugAction> {
     let top = 114.0;
     ui.panel(Rect::new(x, top, W, 140.0));
     draw_text("Debug", x + 10.0, top + 24.0, 22.0, DEBUG_COLOR);
+    draw_text("Close: `", x + W - 78.0, top + 24.0, 16.0, GRAY);
     let mut action = None;
     let switch = Rect::new(x + 10.0, top + 36.0, W - 20.0, 32.0);
     if ui.button(switch, "Take Control Of Another Country") {
