@@ -1,26 +1,16 @@
 # TODO
 
-- [x] Add a 1936 Europe map (historical borders, like HOI4). Borders are our own rules in `tools/gen_map.py` (REGIONS_1936, MODERN_TO_1936); regenerate with `python3 -I tools/gen_map.py data assets/europe_1936.map 1936`.
-- [ ] 1936 map details: Danzig is German (it was a Free City), Iceland is Danish, islands like the Dodecanese are too small for a hex; no Spanish Civil War, Ethiopia, or other start-of-game events.
-- [x] Map selection: let the player pick which map to play (modern / 1936). Add the 1936 map to `SCENARIOS` in main.rs.
-- [x] Terrain for the real-world maps.
-- [ ] Microstates (Luxembourg, Andorra, Monaco, ...) are smaller than a hex and currently missing.
-- [ ] Feedback when a move order is impossible (e.g. a flash or a message).
-- [x] Box selection of divisions (left drag).
-- [ ] AI: other countries don't move, attack or declare war yet.
-- [ ] Peace deals; occupied provinces currently just change owner.
-- [x] Reinforcement: lost strength never comes back.
-- [x] Retreats are instant; they should take time like a move.
-- [ ] Retreats: a broken division with no safe tile behind it is destroyed even if it isn't really surrounded.
-- [x] Countries with islands (e.g. Denmark) can't be fully conquered: walkable shallows now link every island.
-- [ ] Naval movement (ships, transports); for now islands are reached over shallows.
-- [ ] No game-over screen when the player loses all their land.
-- [x] Multiplayer: `./run.sh PORT` runs the server; the first player is the host (map, pause, speed).
-- [ ] Multiplayer: the game ends only when everyone leaves; the host can't start a new one while others play.
-- [ ] Multiplayer: a player who reloads the page has to pick their country again (it's free for anyone meanwhile).
-- [ ] Multiplayer: no player names or chat.
-- [ ] Consider an equipment stockpile: guns not needed for reinforcement (army at full strength) build up a reserve, so losses can be replaced at once and the army kept at full strength.
-- [ ] Training time: a newly built division should train for a while before it deploys, instead of appearing at once when its guns are paid.
-- [ ] Army upkeep: each division should cost industry (or guns) per day to maintain, so a bigger army isn't free.
-- [ ] Rename the crate, binary and repo from `hoi6-browser` / `hoi6_browser` to `salient` (Cargo.toml, imports, web/ wasm file name, run.sh).
-- [x] Factory placement: new factories should also go to provinces near cities, not only into cities.
+- 1936 map details: Danzig is German (it was a Free City), Iceland is Danish, islands like the Dodecanese are too small for a hex; no Spanish Civil War, Ethiopia, or other start-of-game events.
+- Microstates (Luxembourg, Andorra, Monaco, ...) are smaller than a hex and currently missing.
+- Feedback when a move order is impossible (e.g. a flash or a message).
+- AI: other countries don't move, attack or declare war yet.
+- Peace deals; occupied provinces currently just change owner.
+- Retreats: a broken division with no safe tile behind it is destroyed even if it isn't really surrounded.
+- Naval movement (ships, transports); for now islands are reached over shallows.
+- No game-over screen when the player loses all their land.
+- Multiplayer: the game ends only when everyone leaves; the host can't start a new one while others play.
+- Multiplayer: a player who reloads the page has to pick their country again (it's free for anyone meanwhile).
+- Multiplayer: no player names or chat.
+- Training time: a newly built division should train for a while before it deploys, instead of appearing at once when its guns are paid.
+- Army upkeep: each division should cost industry (or guns) per day to maintain, so a bigger army isn't free.
+- Rename the crate, binary and repo from `hoi6-browser` / `hoi6_browser` to `salient` (Cargo.toml, imports, web/ wasm file name, run.sh).
