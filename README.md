@@ -2,10 +2,9 @@
 
 *Screenshots taken on 2026.12.25, commit `e5feac2`*
 
-| | |
+| ![Terrain map](screenshots/terrain-map.png) | ![War](screenshots/war.png) |
 |---|---|
-| ![Terrain map](docs/screenshots/terrain-map.png) | ![War](docs/screenshots/war.png) |
-| ![Industry](docs/screenshots/industry.png) | ![Diplomacy](docs/screenshots/diplomacy.png) |
+| ![Industry](screenshots/industry.png) | ![Diplomacy](screenshots/diplomacy.png) |
 
 ## Selfhost
 
