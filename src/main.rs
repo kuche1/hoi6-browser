@@ -1414,8 +1414,8 @@ fn draw_country_panel(
     // gets a line of its own.
     let incoming = diplomacy.war_countdown(other, player);
     const W: f32 = 380.0;
-    // Extra height: the estimates line, and the countdown's.
-    let line = 24.0 + if incoming.is_some() { 24.0 } else { 0.0 };
+    // Extra height: the estimates and army lines, and the countdown's.
+    let line = 48.0 + if incoming.is_some() { 24.0 } else { 0.0 };
     let h = 140.0 + line;
     let x = (screen_width() - W) / 2.0;
     let y = screen_height() - h - 20.0;
@@ -1437,6 +1437,24 @@ fn draw_country_panel(
     let plural = if estimate == 1 { "y" } else { "ies" };
     let text = format!("Estimated: ~{estimate} factor{plural}, ~{industry:.0} industry/day");
     draw_text(&text, x + 16.0, y + 88.0, 18.0, Color::new(0.45, 0.7, 1.0, 1.0));
+    // The army: exact, since every division is on the map for all to see.
+    let army = |country: CountryId| {
+        let count = game.units.iter().filter(|d| d.owner == country).count();
+        let (have, full) = game.units.army_strength(country);
+        (count, if full > 0.0 { have / full } else { 0.0 })
+    };
+    let (theirs, strength) = army(other);
+    let (ours, _) = army(player);
+    let plural = if theirs == 1 { "" } else { "s" };
+    let text = if theirs == 0 {
+        format!("Army: none (you: {ours})")
+    } else {
+        format!(
+            "Army: {theirs} division{plural} at {:.0}% strength (you: {ours})",
+            strength * 100.0
+        )
+    };
+    draw_text(&text, x + 16.0, y + 112.0, 18.0, Color::new(0.95, 0.75, 0.35, 1.0));
 
     // Who else this country fights; a war with the player is shown below.
     let red = Color::new(1.0, 0.4, 0.35, 1.0);
@@ -1452,10 +1470,10 @@ fn draw_country_panel(
         (false, false) => (fit_list("At war with: ", &enemies, W - 32.0, 18), red),
         (false, true) => (fit_list("Also at war with: ", &enemies, W - 32.0, 18), red),
     };
-    draw_text(&wars, x + 16.0, y + 112.0, 18.0, color);
+    draw_text(&wars, x + 16.0, y + 136.0, 18.0, color);
     if let Some(hours) = incoming {
         let text = format!("Declared war on you: starts in {}", countdown(hours));
-        draw_text(&text, x + 16.0, y + 136.0, 18.0, red);
+        draw_text(&text, x + 16.0, y + 160.0, 18.0, red);
     }
 
     let y = y + line;
