@@ -1535,6 +1535,9 @@ async fn choose_start(ui: &mut Ui) -> Start {
     // Picking a single player map, after choosing single player.
     let mut choosing_map = false;
     loop {
+        // Acted on after the frame, so the click doesn't also land on
+        // what comes next.
+        let mut start = None;
         ui.begin_frame();
         clear_background(Color::from_rgba(20, 30, 45, 255));
         if choosing_map {
@@ -1548,7 +1551,7 @@ async fn choose_start(ui: &mut Ui) -> Start {
                 .collect();
             rows.push(("Back".to_owned(), String::new()));
             match draw_menu(ui, "Choose a map", &rows, None) {
-                Some(i) if i < SCENARIOS.len() => return Start::Local(i),
+                Some(i) if i < SCENARIOS.len() => start = Some(Start::Local(i)),
                 Some(_) => choosing_map = false,
                 None => {}
             }
@@ -1562,11 +1565,14 @@ async fn choose_start(ui: &mut Ui) -> Start {
             ];
             match draw_menu(ui, "Salient", &rows, None) {
                 Some(0) => choosing_map = true,
-                Some(_) => return Start::Multiplayer,
+                Some(_) => start = Some(Start::Multiplayer),
                 None => {}
             }
         }
         next_frame().await;
+        if let Some(start) = start {
+            return start;
+        }
     }
 }
 
@@ -1579,6 +1585,9 @@ async fn join_multiplayer(ui: &mut Ui) -> Option<(Game, You)> {
     let mut hello_sent = false;
     let mut outdated = false;
     loop {
+        // Set by Back; acted on after the frame, so the click doesn't
+        // also land on the menu shown next.
+        let mut leave = false;
         // First thing once connected: which version this page runs.
         if !hello_sent && net::state() == NetState::Open {
             net::send(&protocol::encode(&protocol::version()));
@@ -1603,11 +1612,11 @@ async fn join_multiplayer(ui: &mut Ui) -> Option<(Game, You)> {
             let note = "The server runs another version: reload the page";
             if draw_menu(ui, "This page is out of date", &back, Some(note)).is_some() {
                 net::disconnect();
-                return None;
+                leave = true;
             }
         } else if state == NetState::Closed {
             if draw_menu(ui, "Can't reach the multiplayer server", &back, None).is_some() {
-                return None;
+                leave = true;
             }
         } else if host == Some(true) {
             let mut rows: Vec<(String, String)> = SCENARIOS
@@ -1623,7 +1632,7 @@ async fn join_multiplayer(ui: &mut Ui) -> Option<(Game, You)> {
                 Some(_) => {
                     // Leaving lets the server pass hosting to someone else.
                     net::disconnect();
-                    return None;
+                    leave = true;
                 }
                 None => {}
             }
@@ -1635,10 +1644,13 @@ async fn join_multiplayer(ui: &mut Ui) -> Option<(Game, You)> {
             };
             if draw_menu(ui, title, &back, None).is_some() {
                 net::disconnect();
-                return None;
+                leave = true;
             }
         }
         next_frame().await;
+        if leave {
+            return None;
+        }
     }
 }
 
